@@ -103,8 +103,8 @@ def _detect_protocols() -> tuple[tuple[str, tuple[str, ...]], ...]:
     if not curl_available():
         return PROTOCOLS
 
-    usable: list[tuple[str, tuple[str, ...]]] = []
-    for name, args in PROTOCOLS:
+    def supported(protocol: tuple[str, tuple[str, ...]]) -> bool:
+        name, args = protocol
         command = [
             str(CURL), "-I", "-s", "--show-error", "-o", "NUL",
             "-m", "8", "--connect-timeout", "4", NO_REVOKE, *args, _CAPABILITY_HOST,
@@ -121,15 +121,16 @@ def _detect_protocols() -> tuple[tuple[str, tuple[str, ...]], ...]:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
-            usable.append((name, args))  # сеть подвела — протокол не виноват
-            continue
+            return True  # сеть подвела — протокол не виноват
 
         if _UNSUPPORTED_PATTERNS.search(completed.stderr):
             log.info("curl не поддерживает %s — проба отключена", name)
-            continue
-        usable.append((name, args))
+            return False
+        return True
 
-    return tuple(usable) or PROTOCOLS
+    with ThreadPoolExecutor(max_workers=len(PROTOCOLS)) as pool:
+        flags = list(pool.map(supported, PROTOCOLS))
+    return tuple(protocol for protocol, ok in zip(PROTOCOLS, flags, strict=True) if ok) or PROTOCOLS
 
 
 @dataclass(frozen=True)
