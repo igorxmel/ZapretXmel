@@ -101,3 +101,24 @@ def test_settings_offer_bundled_and_custom(app, monkeypatch) -> None:
     view._apply_custom_font()
     assert view.controller.settings.ui_font == "Rubik"
     assert "не найден" in view._font_note.text()
+
+
+def test_font_with_problematic_metrics_is_refused(app, monkeypatch) -> None:
+    real = fonts.QFontMetricsF
+
+    class Metrics:
+        def __init__(self, font):
+            self.measured = real(font)
+            self.multiplier = 2 if font.family() == "Manrope" else 1
+
+        def height(self):
+            return self.measured.height()
+
+        def horizontalAdvance(self, text):  # noqa: N802 — подменяем метод Qt
+            return self.measured.horizontalAdvance(text) * self.multiplier
+
+    monkeypatch.setattr(fonts, "QFontMetricsF", Metrics)
+    found = fonts.support("Manrope")
+    assert not found.usable and not found.complete
+    assert "Ширина" in found.describe()
+    assert fonts.apply("Manrope") == fonts.SYSTEM
