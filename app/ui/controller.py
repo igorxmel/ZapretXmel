@@ -37,6 +37,7 @@ from app.ui.workers import Task
 log = logging.getLogger(__name__)
 
 POLL_INTERVAL_MS = 3000
+NETWORK_INTERVAL_MS = 30_000
 
 
 @dataclass
@@ -75,6 +76,7 @@ class Status:
     # через Cloudflare. Считается по строке статистики в журнале прокси.
     telegram_stuck: bool = False
     network_label: str = ""
+    network_quality: netspeed.Quality = "unknown"
     log_tail: list[str] = field(default_factory=list)
 
     @property
@@ -141,6 +143,10 @@ class Controller(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
         self._timer.timeout.connect(self.poll)
+        self._network_quality: netspeed.Quality = "unknown"
+        self._network_task: Task | None = None
+        self._network_timer = QTimer(self)
+        self._network_timer.timeout.connect(self._check_network)
 
         # Сторож: своя задача и свой таймер. Проверка ходит в сеть и длится
         # секунды, поэтому опрос состояния её ждать не должен.
@@ -188,13 +194,29 @@ class Controller(QObject):
     def start_polling(self) -> None:
         self.poll()
         self._timer.start()
+        self._check_network()
+        self._network_timer.start(NETWORK_INTERVAL_MS)
         self.restart_watch()
 
     def stop_polling(self) -> None:
         self._timer.stop()
         self._watch_timer.stop()
+        self._network_timer.stop()
+        if self._network_task is not None and self._network_task.isRunning():
+            self._network_task.wait(3000)
         if self._poll_task is not None and self._poll_task.isRunning():
             self._poll_task.wait(3000)
+
+    def _check_network(self) -> None:
+        if self._network_task is not None and self._network_task.isRunning():
+            return
+        task = Task(netspeed.probe_quality)
+        task.done.connect(self._set_network_quality)
+        self._network_task = task
+        task.start()
+
+    def _set_network_quality(self, quality: netspeed.Quality) -> None:
+        self._network_quality = quality
 
     # --- сторож ---------------------------------------------------------
 
@@ -253,9 +275,12 @@ class Controller(QObject):
             ignored = getattr(check, "ignored", None)
             if ignored is None:
                 ignored = coverage.uncovered_target_names()
+            passed = repair.check_passes(check.results, ignored)
+            if not passed and status.network_quality == "unstable":
+                return
             stability.record(
                 status.active_strategy,
-                repair.check_passes(check.results, ignored),
+                passed,
                 working=list(check.working),
                 broken=list(check.broken),
             )
@@ -378,6 +403,11 @@ class Controller(QObject):
         # способом, и делать это дважды за опрос незачем.
         proxy_running = telegram.is_running_anywhere()
 
+        network_quality = self._network_quality
+        network_label = netspeed.label(network_quality)
+        if network_label == "сети нет":
+            network_quality = "unknown"
+
         status = Status(
             core_present=info.present,
             core_version=info.version,
@@ -394,7 +424,8 @@ class Controller(QObject):
             telegram_version=telegram.installed_version(),
             telegram_connected=telegram.has_clients() if proxy_running else False,
             telegram_stuck=telegram.is_stuck(telegram.last_stats()) if proxy_running else False,
-            network_label=netspeed.label(),
+            network_label=network_label,
+            network_quality=network_quality,
             telegram_running=proxy_running,
             active_profiles=self._alive_profiles(),
             profile_action=self._decide_about_profiles(),

@@ -217,8 +217,9 @@ class DashboardView(QWidget):
         # Чтобы не гадали на программу, когда лежит интернет.
         self._row_network = KeyValueRow("Сеть")
         self._row_network.setToolTip(
-            "Поднят ли сетевой адаптер. Работает ли интернет на самом деле, "
-            "показывает кнопка «Проверить, работает ли сейчас»."
+            "Проверяем несколько внешних адресов. Повторные потери или скачки "
+            "задержки на разных узлах могут указывать на нестабильную связь. "
+            "Если ответов вовсе нет, пинги могли быть отключены."
         )
 
         for row in (
@@ -289,6 +290,9 @@ class DashboardView(QWidget):
         self._row_strategies.set_value(str(status.strategy_count))
         self._row_proxy.set_value(self._proxy_state(status))
         self._row_network.set_value(status.network_label or "—")
+        self._row_network.set_value_color(
+            COLORS["warning"] if status.network_quality == "unstable" else COLORS["text"]
+        )
         self._row_vpn.set_value(self._vpn_state(status))
 
     @staticmethod
