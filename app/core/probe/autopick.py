@@ -25,9 +25,11 @@ import statistics
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 
 from app.core import ipset, paths, winws
@@ -144,6 +146,7 @@ class Report:
     # Кого перепроверили вторым замером и сколько стратегий взято из прерванного подбора.
     rechecked: list[str] = field(default_factory=list)
     resumed: int = 0
+    timings: dict[str, float] = field(default_factory=dict)
 
     @property
     def strategies(self) -> list[StrategyScore]:
@@ -349,6 +352,16 @@ class AutoPicker:
         self.dpi_limit = dpi_limit
         self.cancel = threading.Event()
         self._payload: Path | None = None
+        self._timings: dict[str, float] = {}
+
+    @contextmanager
+    def _timed(self, stage: str):
+        totals = self._timings
+        start = perf_counter()
+        try:
+            yield
+        finally:
+            totals[stage] = totals.get(stage, 0.0) + perf_counter() - start
 
     def stop(self) -> None:
         self.cancel.set()
@@ -376,6 +389,8 @@ class AutoPicker:
         Чужие запущенные экземпляры winws и режим ipset восстанавливаются в
         исходное состояние, даже если прогон прервали.
         """
+        started = perf_counter()
+        self._timings = {}
         self.cancel.clear()
         chosen = chosen or []
         dpi_targets = dpi_targets or []
@@ -391,6 +406,7 @@ class AutoPicker:
             if is_dpi
             else [service.name for service in chosen],
             planned=len(specs),
+            timings=self._timings,
         )
 
         try:
@@ -402,7 +418,8 @@ class AutoPicker:
 
             self._say(on_progress, "Замеряю, как всё работает без обхода…")
             winws.kill_all()
-            baseline = self._measure(chosen, dpi_targets, BASELINE_NAME, is_baseline=True)
+            with self._timed("baseline"):
+                baseline = self._measure(chosen, dpi_targets, BASELINE_NAME, is_baseline=True)
             report.baseline = baseline
             report.scores.append(baseline)
             if on_strategy_done:
@@ -431,7 +448,14 @@ class AutoPicker:
             # Перепроверка — только в полном прогоне: с галочкой «до первой рабочей»
             # человек просил скорость, а не точное место в таблице.
             if stop_when is None and not (is_dpi or report.cancelled):
-                self._recheck_leaders(report, specs, chosen, dpi_targets, on_progress)
+                # Повторные проверки считаем отдельно. Их запуск и сетевые
+                # пробы не должны второй раз попадать в сумму основного прохода.
+                with self._timed("recheck"):
+                    self._timings = {}
+                    try:
+                        self._recheck_leaders(report, specs, chosen, dpi_targets, on_progress)
+                    finally:
+                        self._timings = report.timings
         finally:
             winws.kill_all()
             if is_dpi and original_ipset != "any":
@@ -444,6 +468,9 @@ class AutoPicker:
                 winws.restore(foreign)
 
         report.finished_at = datetime.now().isoformat(timespec="seconds")
+        total = perf_counter() - started
+        report.timings["other"] = max(0.0, total - sum(report.timings.values()))
+        report.timings["total"] = total
         return report
 
     def _recheck_leaders(
@@ -488,23 +515,27 @@ class AutoPicker:
         dpi_targets: list[DpiTarget],
         on_progress: OnProgress | None,
     ) -> StrategyScore:
-        winws.kill_all()
-        process = winws.WinwsProcess()
+        with self._timed("startup"):
+            winws.kill_all()
+            process = winws.WinwsProcess()
+            try:
+                process.start(spec)
+            except (OSError, RuntimeError) as error:
+                log.warning("Стратегия %s не запустилась: %s", spec.name, error)
+                return StrategyScore(name=spec.name, started=False)
 
         try:
-            process.start(spec)
-        except (OSError, RuntimeError) as error:
-            log.warning("Стратегия %s не запустилась: %s", spec.name, error)
-            return StrategyScore(name=spec.name, started=False)
-
-        try:
-            if not winws.wait_until_ready():
+            with self._timed("startup"):
+                ready = winws.wait_until_ready()
+            if not ready:
                 self._say(on_progress, f"  {spec.name}: процесс winws не появился")
                 return StrategyScore(name=spec.name, started=False)
-            return self._measure(chosen, dpi_targets, spec.name)
+            with self._timed("probes"):
+                return self._measure(chosen, dpi_targets, spec.name)
         finally:
-            process.stop()
-            winws.kill_all()
+            with self._timed("cleanup"):
+                process.stop()
+                winws.kill_all()
 
     def _check_services(
         self, chosen: list[Service]
@@ -584,6 +615,7 @@ def save_report(report: Report) -> Path:
         "checked": report.checked,
         "best": best.name if best else "",
         "verdict": report.verdict,
+        "timings_seconds": {stage: round(seconds, 3) for stage, seconds in report.timings.items()},
         "scores": [
             {
                 **{

@@ -253,6 +253,7 @@ class AutoPickView(QWidget):
         # уточняется с каждой проверенной стратегией.
         self._timing = QLabel("")
         self._timing.setObjectName("Muted")
+        self._timing.setWordWrap(True)
         self._timing.hide()
         body.addWidget(self._timing)
         self._clock = QTimer(self)
@@ -815,6 +816,20 @@ class AutoPickView(QWidget):
         path = save_report(report)
         self._status.setStyleSheet(f"color: {COLORS['text_muted']};")
         self._status.setText(f"Заняло {took}. Отчёт сохранён: {path.name}")
+        if report.timings:
+            labels = {
+                "baseline": "без обхода",
+                "startup": "запуск",
+                "probes": "пробы",
+                "cleanup": "остановка",
+                "recheck": "перепроверка",
+                "other": "остальное",
+            }
+            self._timing.setText(" · ".join(
+                f"{label}: {report.timings[stage]:.1f} с"
+                for stage, label in labels.items() if report.timings.get(stage, 0) >= 0.05
+            ))
+            self._timing.show()
 
         # С галочкой человек просил не таблицу, а рабочий обход: найденное включаем.
         if self._early_run and not report.cancelled and best is not None and (

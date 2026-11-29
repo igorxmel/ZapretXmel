@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -119,3 +121,31 @@ def test_timing_estimates_from_strategies_already_done() -> None:
     # С остановкой на первой рабочей оценка — потолок: подбор может кончиться раньше.
     assert timing(10, 5, 22, True) == "Прошло 0:10 · осталось не больше 0:34"
     assert timing(70, 22, 22, False) == "Прошло 1:10"
+
+
+def test_phase_timings_keep_recheck_separate_and_persist(picker, monkeypatch, tmp_path) -> None:
+    ticks = count()
+    monkeypatch.setattr(autopick, "perf_counter", lambda: float(next(ticks)))
+    monkeypatch.setattr(autopick.paths, "history_dir", lambda: tmp_path)
+
+    def run_one(spec, *_args):
+        for name in ("startup", "probes", "cleanup"):
+            with picker._timed(name):
+                pass
+        return _score(spec.name, True, True)
+
+    monkeypatch.setattr(picker, "_run_one", run_one)
+    report = picker.run(_specs("a", "b"))
+    assert report.rechecked == ["a", "b"]
+    assert report.timings["baseline"] == 1
+    assert report.timings["startup"] == report.timings["probes"] == report.timings["cleanup"] == 2
+    assert report.timings["recheck"] > 0
+    assert report.timings["total"] == sum(
+        value for name, value in report.timings.items() if name != "total"
+    )
+    saved = json.loads(autopick.save_report(report).read_text(encoding="utf-8"))
+    assert saved["timings_seconds"] == report.timings
+
+    resumed = picker.run(_specs("a", "b"), stop_when=_all_work, done=report.ranked)
+    assert resumed.resumed == 1
+    assert "startup" not in resumed.timings and "recheck" not in resumed.timings
