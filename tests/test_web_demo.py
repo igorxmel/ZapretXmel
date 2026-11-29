@@ -96,6 +96,8 @@ def test_only_the_desktop_host_can_report_window_lifetime(demo):
     claim(str(server.server_port), server.launch_ticket)
     assert not host_status(server.server_port, server.token, "ping")
     assert not host_status(server.server_port, server.token, "closed")
+    assert not host_status(server.server_port, server.token, "return")
+    assert not server.host_return.is_set()
     assert server.host_seen == 0
     assert not server.host_closed.is_set()
 
@@ -103,6 +105,8 @@ def test_only_the_desktop_host_can_report_window_lifetime(demo):
     assert server.host_seen > 0
     assert host_status(server.server_port, server.launch_ticket, "closed")
     assert server.host_closed.is_set()
+    assert host_status(server.server_port, server.launch_ticket, "return")
+    assert server.host_return.is_set()
 
 
 def test_preferences_require_session_key_and_are_read_only(demo):

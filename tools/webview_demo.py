@@ -223,9 +223,16 @@ def main() -> int:
     assert port is not None
     ready, failed = Event(), Event()
     try:
+        from webview.menu import MenuAction
+
+        def return_to_standard():
+            if not ticket or host_status(port, ticket, "return"):
+                window.destroy()
+
         isolate_webview(url, ready, failed)
         window = webview.create_window(
-            "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket)
+            "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket),
+            menu=[MenuAction("Вернуться к стандартному интерфейсу", return_to_standard)],
         )
         if ticket:
             webview.start(

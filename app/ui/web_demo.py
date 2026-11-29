@@ -128,6 +128,7 @@ class DemoServer(HTTPServer):
         self.claimed = False
         self.host_seen = 0.0
         self.host_closed = threading.Event()
+        self.host_return = threading.Event()
         self.launch_ticket = secrets.token_urlsafe(32)
         self.launch_deadline = monotonic() + 20
         self.connected = threading.Event()
@@ -162,6 +163,7 @@ class DemoRequest(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Permissions-Policy", "fullscreen=()")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
@@ -219,7 +221,7 @@ class DemoRequest(BaseHTTPRequestHandler):
         if self.path == f"{API}/claim-session":
             self._claim_session()
             return
-        if self.path in {f"{API}/host-ping", f"{API}/host-closed"}:
+        if self.path in {f"{API}/host-ping", f"{API}/host-closed", f"{API}/host-return"}:
             self._host_status()
             return
         if not self._authorized():
@@ -250,6 +252,8 @@ class DemoRequest(BaseHTTPRequestHandler):
             return
         if self.path == f"{API}/host-closed":
             self.server.host_closed.set()
+        elif self.path == f"{API}/host-return":
+            self.server.host_return.set()
         self.server.host_seen = monotonic()
         self._json(200, {})
 
@@ -367,6 +371,9 @@ def start_demo(
             if server.connected.is_set():
                 status.setText("Подключение подтверждено.")
                 readiness.stop()
+            return
+        if server.host_return.is_set():
+            window.use_standard_shell()
             return
         if getattr(window, "_web_ui_active", False):
             if server.host_closed.is_set() or now - server.host_seen > 8:

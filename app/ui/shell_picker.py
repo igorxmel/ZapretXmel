@@ -17,7 +17,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from app.core import community_ui, ui_packages
+from app.core import community_ui, paths, ui_packages
+from app.ui import dialogs
 from app.ui.web_demo import show_session, start_demo
 
 log = logging.getLogger(__name__)
@@ -139,14 +140,29 @@ class ShellPicker(QDialog):
     def _open_choice(self, choice: str, *, automatic: bool) -> None:
         launch = partial(self._launch, choice, automatic)
         if choice == "builtin":
-            launch(None)
+            try:
+                package = ui_packages.load_desktop_package(
+                    paths.assets_dir() / "web-ui-demo", "console"
+                )
+            except ui_packages.PackageError as error:
+                self._report_result(launch, automatic, None, str(error))
+            else:
+                launch(package)
         else:
             self._run(community_ui.load, launch, choice[7:], automatic=automatic)
 
-    def _launch(self, choice: str, automatic: bool, routes) -> None:
+    def _launch(self, choice: str, automatic: bool, package: ui_packages.UiPackage) -> None:
         settings = self._window.settings
         if automatic and (
             settings.desktop_shell != choice or not self._window.saved_shell_starting
+        ):
+            return
+
+        if not automatic and package.missing and not dialogs.confirm(
+            self, "Возможности оболочки",
+            "Эти функции доступны через стандартный интерфейс:",
+            "\n".join(f"• {label}" for label in package.missing),
+            action="Использовать оболочку",
         ):
             return
 
@@ -162,7 +178,7 @@ class ShellPicker(QDialog):
 
         on_ready = partial(self._window.finish_saved_shell_start, True) if automatic else remember
         if start_demo(
-            QApplication.instance(), self._window, routes=routes, open_webview=True,
+            QApplication.instance(), self._window, routes=package.routes, open_webview=True,
             automatic=automatic, on_ready=on_ready,
         ):
             self._status.setText("Открывается оболочка…")

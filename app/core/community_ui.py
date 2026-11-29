@@ -35,7 +35,12 @@ def catalog() -> dict[str, str]:
     return ui_packages.parse_catalog(data)
 
 
-def load(name: str) -> dict[str, tuple[str, bytes]]:
-    return ui_packages.package_routes(
-        catalog(), name, lambda file, limit: _download(f"{name}/{file}", limit)
+def load(name: str) -> ui_packages.UiPackage:
+    # У первого официального «Пульта» манифест выпущен до деклараций.
+    existing_missing = None
+    if REVISION == "8415ec9b1a173b35def7074c2cf00e9faff84b71" and name == "console":
+        existing_missing = (ui_packages.FEATURE_LABELS["preferences"],)
+    return ui_packages.read_package(
+        catalog(), name, lambda file, limit: _download(f"{name}/{file}", limit),
+        existing_missing=existing_missing,
     )
