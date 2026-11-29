@@ -8,7 +8,7 @@ import re
 import sys
 from getpass import getpass
 from http.client import HTTPConnection, HTTPException
-from threading import Event
+from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -98,7 +98,97 @@ def host_status(port: int, ticket: str, event: str) -> bool:
         connection.close()
 
 
-def isolate_webview(url: str, ready: Event, failed: Event) -> None:
+def install_return_bar(form, surface, on_return) -> None:
+    """Нативная панель остаётся вне области, которую рисует оболочка."""
+    import System.Windows.Forms as forms
+    from System.Drawing import Color, Size, SystemColors
+
+    if forms.SystemInformation.HighContrast:
+        background, foreground = SystemColors.Window, SystemColors.WindowText
+        button_color, border = SystemColors.ButtonFace, SystemColors.WindowText
+        button_text = SystemColors.ButtonText
+    elif form.is_dark_theme():
+        background, foreground = Color.FromArgb(23, 28, 36), Color.FromArgb(235, 240, 245)
+        button_color, border = Color.FromArgb(35, 43, 54), Color.FromArgb(83, 100, 119)
+        button_text = foreground
+    else:
+        background, foreground = Color.FromArgb(245, 247, 250), Color.FromArgb(27, 37, 50)
+        button_color, border = Color.White, Color.FromArgb(138, 153, 171)
+        button_text = foreground
+
+    scale = form.DeviceDpi / 96
+
+    def pixels(value):
+        return round(value * scale)
+
+    panel = forms.FlowLayoutPanel()
+    panel.Name = "shell-return-bar"
+    panel.Dock = forms.DockStyle.Top
+    panel.WrapContents = False
+    panel.BackColor = background
+    panel.ForeColor = foreground
+
+    action = forms.Button()
+    action.Name = "shell-return"
+    action.AccessibleName = "Вернуться к стандартному интерфейсу"
+    toggle = forms.Button()
+    toggle.Name = "shell-return-toggle"
+    for button in (action, toggle):
+        button.UseVisualStyleBackColor = False
+        button.FlatStyle = forms.FlatStyle.Flat
+        button.FlatAppearance.BorderColor = border
+        button.BackColor = button_color
+        button.ForeColor = button_text
+        button.Margin = forms.Padding(0, 0, pixels(4), 0)
+        panel.Controls.Add(button)
+
+    tips = forms.ToolTip()
+    tips.SetToolTip(action, action.AccessibleName)
+    panel.Disposed += lambda *_: tips.Dispose()
+    compact = False
+
+    def update():
+        panel.SuspendLayout()
+        try:
+            button_height = pixels(24 if compact else 28)
+            top = pixels(2 if compact else 4)
+            panel.Padding = forms.Padding(pixels(6), top, 0, 0)
+            panel.Height = button_height + 2 * top
+            action.Text = "↩" if compact else "↩  Стандартный вид"
+            action_width = pixels(30) if compact else action.GetPreferredSize(Size.Empty).Width
+            action.Size = Size(action_width, button_height)
+            toggle.Text = "›" if compact else "‹"
+            toggle.Size = Size(pixels(30), button_height)
+            toggle.AccessibleName = "Раскрыть панель" if compact else "Свернуть панель"
+            tips.SetToolTip(toggle, toggle.AccessibleName)
+        finally:
+            panel.ResumeLayout()
+
+    def flip(*_):
+        nonlocal compact
+        compact = not compact
+        update()
+
+    return_lock = Lock()
+
+    def perform_return():
+        try:
+            on_return()
+        finally:
+            return_lock.release()
+
+    def request_return(*_):
+        if return_lock.acquire(blocking=False):
+            Thread(target=perform_return, daemon=True).start()
+
+    toggle.Click += flip
+    action.Click += request_return
+    update()
+    form.Controls.Add(panel)
+    surface.BringToFront()
+
+
+def isolate_webview(url: str, ready: Event, failed: Event, on_return) -> None:
     """Устанавливает ограничения до первой навигации, даже при ошибке хоста."""
     from webview.guilib import initialize
 
@@ -163,6 +253,7 @@ def isolate_webview(url: str, ready: Event, failed: Event) -> None:
             core.WebResourceRequested += resource
             core.NavigationCompleted += completed
             core.ProcessFailed += lambda *_: failed.set()
+            install_return_bar(_backend.form, sender, on_return)
             core.Navigate(url)
         except Exception:  # noqa: BLE001 — при неполной изоляции страница не запускается
             failed.set()
@@ -223,16 +314,13 @@ def main() -> int:
     assert port is not None
     ready, failed = Event(), Event()
     try:
-        from webview.menu import MenuAction
-
         def return_to_standard():
             if not ticket or host_status(port, ticket, "return"):
                 window.destroy()
 
-        isolate_webview(url, ready, failed)
+        isolate_webview(url, ready, failed, return_to_standard)
         window = webview.create_window(
-            "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket),
-            menu=[MenuAction("Вернуться к стандартному интерфейсу", return_to_standard)],
+            "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket)
         )
         if ticket:
             webview.start(
