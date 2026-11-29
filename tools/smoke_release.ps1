@@ -85,6 +85,15 @@ function Invoke-Smoke([string]$Exe, [string[]]$Arguments, [int]$Count = 1) {
     $lines
 }
 
+function Test-WebViewHost([string]$Exe) {
+    $app = Start-Process $Exe -ArgumentList '--smoke-webview-host' -WindowStyle Hidden -PassThru
+    if (-not $app.WaitForExit(100000)) {
+        $app.Kill($true)
+        throw 'Проверка встроенного WebView2 не завершилась'
+    }
+    if ($app.ExitCode -ne 0) { throw "WebView2: код выхода $($app.ExitCode)" }
+}
+
 # --- переносная ---------------------------------------------------------------
 
 Test-Scenario 'Переносная на чистой машине' {
@@ -93,6 +102,7 @@ Test-Scenario 'Переносная на чистой машине' {
     $exe = Join-Path $dir 'ZapretXmel.exe'
     Copy-Item $Portable $exe
     Invoke-Smoke $exe @('--smoke') | Out-Null
+    Test-WebViewHost $exe
 }
 
 Test-Scenario 'Переносная обновляет сама себя' {
@@ -156,6 +166,7 @@ if (Test-Path $Setup) {
         $dir = Join-Path $Work 'installed'
         Install-To $Setup $dir
         Invoke-Smoke "$dir\ZapretXmel.exe" @('--smoke') | Out-Null
+        Test-WebViewHost "$dir\ZapretXmel.exe"
         # Обновление установленной: установщик тихо ставит новую поверх и запускает её.
         $lines = Invoke-Smoke "$dir\ZapretXmel.exe" @("--smoke-update=$Setup") 3
         if ($lines[1] -notmatch 'update=') { throw "обновление не поставилось: $($lines[1])" }

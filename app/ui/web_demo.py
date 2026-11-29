@@ -1,0 +1,400 @@
+"""Локальный HTTP-канал для встроенной демонстрационной оболочки."""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from time import monotonic
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QLineEdit, QVBoxLayout
+
+from app.core import paths, strategies, ui_packages, webview_launch
+
+log = logging.getLogger(__name__)
+API = f"/api/v{ui_packages.API_VERSION}"
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'; worker-src 'none'"
+)
+
+
+class ApiError(Exception):
+    """Ошибку команды можно показать в оболочке."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class UiApi(QObject):
+    """Публичные данные и команды. Контроллер вызывается только в потоке Qt."""
+
+    requested = pyqtSignal(str, object, object)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.requested.connect(self._dispatch)
+
+    def call(self, action: str, payload: dict) -> dict:
+        result: Future[dict] = Future()
+        self.requested.emit(action, payload, result)
+        try:
+            return result.result(timeout=5)
+        except TimeoutError as error:
+            result.cancel()
+            raise ApiError(503, "Приложение занято. Проверьте состояние.") from error
+
+    @pyqtSlot(str, object, object)
+    def _dispatch(self, action: str, payload: dict, result: Future) -> None:
+        if not result.set_running_or_notify_cancel():
+            return
+        try:
+            result.set_result(self.execute(action, payload))
+        except Exception as error:  # noqa: BLE001 — отдаём ошибку HTTP-потоку
+            result.set_exception(error)
+
+    def execute(self, action: str, payload: dict) -> dict:
+        controller = self.window.controller
+        state = controller.status
+        idle = self.window._program_idle() and not controller.picking
+        if action == "state":
+            return {
+                "api": ui_packages.API_VERSION,
+                "core": state.core_present,
+                "bypass": state.is_active,
+                "paused": bool(state.vpn_paused),
+                "strategyCount": state.strategy_count,
+                "strategy": state.selected_strategy,
+                "activeStrategy": state.active_strategy,
+                "proxyInstalled": state.telegram_installed,
+                "proxy": state.telegram_running,
+                "proxyConnected": state.telegram_connected,
+                "busy": not idle,
+                "externalInstall": bool(state.foreign_install),
+            }
+        if action == "strategies":
+            return {"strategies": [item.name for item in strategies.load_all()]}
+        if action == "preferences":
+            settings = controller.settings
+            return {"theme": settings.theme, "compactMode": settings.compact_mode}
+        if not idle:
+            raise ApiError(409, "Дождитесь окончания текущей операции.")
+        if action == "select-strategy":
+            name = payload.get("name")
+            if not isinstance(name, str) or not any(
+                spec.name == name for spec in strategies.load_all()
+            ):
+                raise ApiError(400, "Стратегия отсутствует.")
+            controller.select_strategy(name)
+        elif action in {"set-bypass", "set-proxy"}:
+            enabled = payload.get("enabled")
+            if type(enabled) is not bool:
+                raise ApiError(400, "Укажите enabled как true или false.")
+            if action == "set-bypass":
+                if state.foreign_install or not state.core_present:
+                    raise ApiError(409, "Управление обходом доступно во встроенном окне.")
+                if enabled and not state.is_active and not state.vpn_paused:
+                    controller.start()
+                elif not enabled and state.vpn_paused:
+                    controller.cancel_vpn_pause()
+                elif not enabled and state.is_active:
+                    controller.stop()
+            elif not state.telegram_installed:
+                raise ApiError(409, "Сначала установите Telegram-прокси во встроенном окне.")
+            elif controller._telegram_task is not None and controller._telegram_task.isRunning():
+                raise ApiError(409, "Прокси ещё переключается.")
+            elif enabled != state.telegram_running:
+                controller.toggle_telegram()
+        else:
+            raise ApiError(404, "Команда отсутствует.")
+        return {"accepted": True}
+
+
+class DemoServer(HTTPServer):
+    """Сервер одного сеанса, доступный через IPv4 loopback."""
+
+    def __init__(self, routes: dict[str, tuple[str, bytes]], call: Callable[[str, dict], dict]):
+        self.routes = routes
+        self.call = call
+        self.token = secrets.token_urlsafe(32)
+        self.claimed = False
+        self.host_seen = 0.0
+        self.host_closed = threading.Event()
+        self.launch_ticket = secrets.token_urlsafe(32)
+        self.launch_deadline = monotonic() + 20
+        self.connected = threading.Event()
+        self.revoked = threading.Event()
+        super().__init__(("127.0.0.1", 0), DemoRequest)
+        self.host = f"127.0.0.1:{self.server_port}"
+        self.origin = f"http://{self.host}"
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(2)
+        return connection, address
+
+    def start(self) -> None:
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+class DemoRequest(BaseHTTPRequestHandler):
+    server: DemoServer
+
+    def log_message(self, *_args) -> None:
+        """Адрес сеанса и заголовки не попадают в журнал."""
+
+    def _send(self, status: int, mime: str, body: bytes) -> None:
+        self.send_response(status)
+        content_type = mime if mime.startswith("image/") else f"{mime}; charset=utf-8"
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status: int, value: dict) -> None:
+        self._send(status, "application/json", json.dumps(value).encode("utf-8"))
+
+    def _local_request(self, *, write: bool = False) -> bool:
+        if self.server.revoked.is_set():
+            self._json(410, {"error": "Сеанс завершён."})
+            return False
+        origin = self.headers.get("Origin")
+        valid = self.headers.get("Host") == self.server.host and (
+            origin == self.server.origin or (origin is None and not write)
+        )
+        if not valid:
+            self._json(403, {"error": "Источник запроса отклонён."})
+        return valid
+
+    def _authorized(self) -> bool:
+        token = self.headers.get("Authorization", "").encode("utf-8")
+        if secrets.compare_digest(token, f"Bearer {self.server.token}".encode("ascii")):
+            return True
+        self._json(401, {"error": "Откройте адрес из окна ZapretXmel."})
+        return False
+
+    def _call(self, action: str, payload: dict) -> None:
+        try:
+            response = self.server.call(action, payload)
+        except ApiError as error:
+            self._json(error.status, {"error": str(error)})
+        except Exception:  # noqa: BLE001 — внутренние сведения не передаются в браузер
+            self._json(500, {"error": "Команда завершилась ошибкой."})
+        else:
+            self._json(200, response)
+            if action == "state":
+                self.server.connected.set()
+
+    def do_GET(self) -> None:  # noqa: N802 — метод HTTPServer
+        if not self._local_request():
+            return
+        if self.path in self.server.routes:
+            mime, body = self.server.routes[self.path]
+            self._send(200, mime, body)
+        elif self.path in {f"{API}/state", f"{API}/strategies", f"{API}/preferences"}:
+            if self._authorized():
+                self._call(self.path.rsplit("/", 1)[1], {})
+        else:
+            self._json(404, {"error": "Страница отсутствует."})
+
+    def do_POST(self) -> None:  # noqa: N802 — метод HTTPServer
+        if not self._local_request(write=True):
+            return
+        if self.path == f"{API}/claim-session":
+            self._claim_session()
+            return
+        if self.path in {f"{API}/host-ping", f"{API}/host-closed"}:
+            self._host_status()
+            return
+        if not self._authorized():
+            return
+        if self.path not in {
+            f"{API}/select-strategy", f"{API}/set-bypass", f"{API}/set-proxy",
+        }:
+            self._json(404, {"error": "Команда отсутствует."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= 4096:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError
+        except (ValueError, OSError):
+            self._json(400, {"error": "Ожидается JSON-объект до 4096 байт."})
+        else:
+            self._call(self.path.rsplit("/", 1)[1], payload)
+
+
+    def _host_status(self) -> None:
+        header = self.headers.get("Authorization", "").encode("utf-8")
+        expected = f"Bearer {self.server.launch_ticket}".encode("ascii")
+        if not self.server.claimed or not secrets.compare_digest(header, expected):
+            self._json(401, {"error": "Нужен ключ окна WebView2."})
+            return
+        if self.path == f"{API}/host-closed":
+            self.server.host_closed.set()
+        self.server.host_seen = monotonic()
+        self._json(200, {})
+
+    def _claim_session(self) -> None:
+        header = self.headers.get("Authorization", "").encode("utf-8")
+        expected = f"Bearer {self.server.launch_ticket}".encode("ascii")
+        if (
+            not self.server.claimed
+            and monotonic() < self.server.launch_deadline
+            and secrets.compare_digest(header, expected)
+        ):
+            self.server.claimed = True
+            self._json(200, {"url": f"{self.server.origin}/#{self.server.token}"})
+        else:
+            self._json(401, {"error": "Одноразовый ключ уже использован или истёк."})
+
+
+def show_session(window) -> bool:
+    session = getattr(window, "_web_ui_session", None)
+    if session is None:
+        return False
+    dialog, _ = session
+    dialog.show()
+    dialog.raise_()
+    dialog.activateWindow()
+    return True
+
+
+def leave_desktop_shell(window) -> None:
+    if getattr(window, "_web_ui_desktop", False):
+        _, stop = window._web_ui_session
+        stop()
+
+
+def start_demo(
+    app, window, *, routes=None, open_webview: bool = False,
+    automatic: bool = False, on_ready: Callable[[], None] | None = None,
+    package_name: str = "console",
+) -> bool:
+    def report_error(message: str) -> None:
+        if automatic:
+            log.warning("Основная оболочка недоступна: %s", message)
+            window.finish_saved_shell_start(False)
+        else:
+            from app.ui import dialogs
+
+            dialogs.tell(window, "Оболочки сообщества", message)
+
+    api = getattr(window, "_web_ui_api", None)
+    if api is None:
+        api = window._web_ui_api = UiApi(window)
+    try:
+        if routes is None:
+            routes = ui_packages.load_package(paths.assets_dir() / "web-ui-demo", package_name)
+        server = DemoServer(routes, api.call)
+    except ui_packages.PackageError as error:
+        report_error(str(error))
+        return False
+    except OSError:
+        report_error("Не удалось открыть локальный канал.")
+        return False
+
+    previous = getattr(window, "_web_ui_session", None)
+    if previous is not None:
+        _, stop = previous
+        stop()
+    server.start()
+
+    dialog = QDialog(window)
+    dialog.setWindowTitle("Сеанс оболочки ZapretXmel")
+    dialog.resize(580, 140)
+    layout = QVBoxLayout(dialog)
+    status = QLabel("Скопируйте адрес и откройте его в браузере.")
+    status.setWordWrap(True)
+    layout.addWidget(status)
+    address = QLineEdit(f"{server.origin}/#{server.token}")
+    address.setReadOnly(True)
+    layout.addWidget(address)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    copy = buttons.addButton("Скопировать адрес", QDialogButtonBox.ButtonRole.ActionRole)
+    stop_button = buttons.addButton("Завершить сеанс", QDialogButtonBox.ButtonRole.ActionRole)
+    address.setVisible(not open_webview)
+    copy.setVisible(not open_webview)
+    copy.clicked.connect(lambda: QApplication.clipboard().setText(address.text()))
+    buttons.rejected.connect(dialog.close)
+    layout.addWidget(buttons)
+
+    readiness = QTimer(dialog)
+    deadline = monotonic() + 18
+    waiting = open_webview and webview_launch.launch(server.server_port, server.launch_ticket)
+
+    def stop_session():
+        server.revoked.set()
+        app.aboutToQuit.disconnect(stop_session)
+        window._web_ui_session = None
+        window._web_ui_desktop = False
+        if getattr(window, "_web_ui_active", False):
+            window._web_ui_active = False
+            window._tray.set_desktop_shell(False)
+        readiness.stop()
+        dialog.hide()
+        dialog.deleteLater()
+        # shutdown() ждёт поток HTTP, поэтому не ждём его в цикле Qt.
+        threading.Thread(target=server.close, daemon=True).start()
+
+    def return_to_standard():
+        if getattr(window, "_web_ui_active", False):
+            window.present()
+        else:
+            stop_session()
+
+    def update_status():
+        now = monotonic()
+        if not open_webview:
+            if server.connected.is_set():
+                status.setText("Подключение подтверждено.")
+                readiness.stop()
+            return
+        if getattr(window, "_web_ui_active", False):
+            if server.host_closed.is_set() or now - server.host_seen > 8:
+                return_to_standard()
+            return
+        if server.host_closed.is_set() or now >= deadline:
+            stop_session()
+            report_error("WebView2 не подключился. Оставили обычное окно.")
+        elif server.host_seen and now - server.host_seen < 8 and server.connected.is_set():
+            if on_ready is not None:
+                on_ready()
+            window._web_ui_active = True
+            window._tray.set_desktop_shell(True)
+            status.setText("Оболочка подключена.")
+            window.hide()
+
+    stop_button.clicked.connect(return_to_standard)
+    app.aboutToQuit.connect(stop_session)
+    window._web_ui_session = (dialog, stop_session)
+    window._web_ui_desktop = open_webview
+    readiness.timeout.connect(update_status)
+    readiness.start(300)
+    if open_webview:
+        if not waiting:
+            stop_session()
+            report_error("Не удалось запустить WebView2.")
+            return False
+        status.setText("Открывается WebView2…")
+    else:
+        show_session(window)
+    return True

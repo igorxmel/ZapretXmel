@@ -244,6 +244,10 @@ class SettingsView(QWidget):
         self._theme.currentTextChanged.connect(self._change_theme)
         body.addWidget(self._theme)
 
+        shells = QPushButton("Оболочки сообщества…")
+        shells.clicked.connect(self._show_shell_picker)
+        body.addWidget(shells)
+
         body.addWidget(QLabel("Значок в трее"))
         self._tray_style = QComboBox()
         for title in TRAY_STYLES:
@@ -1019,6 +1023,14 @@ class SettingsView(QWidget):
         )
         self._font_note.setText(found.describe())
         self._font_note.setStyleSheet(f"color: {tone};")
+
+    def _show_shell_picker(self) -> None:
+        from app.ui.shell_picker import picker_for
+
+        picker = picker_for(self.window())
+        picker.show()
+        picker.raise_()
+        picker.activateWindow()
 
     def _save_look(self, *_args) -> None:
         if self._loading:

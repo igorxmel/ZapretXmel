@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZapretXmel · Пульт</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span>ZapretXmel</span>
+      <span id="connection" role="status">Подключение…</span>
+    </header>
+    <h1>Пульт</h1>
+    <nav aria-label="Разделы Пульта">
+      <button type="button" aria-controls="overview" aria-pressed="true">Обзор</button>
+      <button type="button" aria-controls="strategies" aria-pressed="false">Стратегии</button>
+      <button type="button" aria-controls="preferences" aria-pressed="false">Настройки</button>
+    </nav>
+    <div id="overview">
+      <section aria-labelledby="bypass-title">
+        <div>
+          <h2 id="bypass-title">Обход</h2>
+          <p id="bypass-state">Ожидание состояния</p>
+        </div>
+        <button id="bypass" disabled>Включить</button>
+      </section>
+      <section aria-labelledby="proxy-title">
+        <div>
+          <h2 id="proxy-title">Telegram-прокси</h2>
+          <p id="proxy-state">Ожидание состояния</p>
+        </div>
+        <button id="proxy" disabled>Включить</button>
+      </section>
+    </div>
+    <div id="strategies" hidden>
+      <section class="details" aria-labelledby="strategy-title">
+        <h2 id="strategy-title">Стратегии</h2>
+        <p id="active-strategy"></p>
+        <label for="strategy">Стратегия для следующего запуска</label>
+        <select id="strategy" disabled></select>
+      </section>
+    </div>
+    <div id="preferences" hidden>
+      <section class="details" aria-labelledby="preferences-title">
+        <h2 id="preferences-title">Настройки</h2>
+        <dl>
+          <dt>Тема ZapretXmel</dt><dd id="theme">—</dd>
+          <dt>Компактный режим ZapretXmel</dt><dd id="compact-mode">—</dd>
+        </dl>
+        <label><input id="dense" type="checkbox"> Компактные отступы Пульта</label>
+        <p id="preferences-status" role="status"></p>
+      </section>
+    </div>
+    <p id="notice" role="alert"></p>
+  </main>
+</body>
+</html>
