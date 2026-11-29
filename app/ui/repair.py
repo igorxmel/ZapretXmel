@@ -126,7 +126,7 @@ class RepairFlow(QObject):
         short = repair.shortlist(names, favorites, self._previous, broken)
         if not short:
             self._full_pass = True
-            short = names
+            short = repair.ordered(names, favorites, broken)
         if not short:
             self._finish("Нет ни одной стратегии.", COLORS["danger"])
             return
@@ -135,7 +135,8 @@ class RepairFlow(QObject):
         self._pick(short)
 
     def _pick(self, names: list[str]) -> None:
-        wanted = [spec for spec in self._specs if spec.name in names]
+        by_name = {spec.name: spec for spec in self._specs}
+        wanted = [by_name[name] for name in names if name in by_name]
         self._tried.extend(names)
         self.progress.emit(
             "Перебираю все стратегии, это займёт несколько минут…"
@@ -181,6 +182,7 @@ class RepairFlow(QObject):
             return
 
         rest = repair.remaining([spec.name for spec in self._specs], self._tried)
+        rest = repair.ordered(rest, self.controller.settings.favorites)
         if rest and not self._full_pass:
             self._full_pass = True
             self._pick(rest)

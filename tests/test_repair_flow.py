@@ -296,3 +296,10 @@ def test_uncovered_failure_leaves_the_result_a_success(flow, monkeypatch) -> Non
 
     assert len(harness.passes) == 1
     assert "всё работает" in answers[0]
+
+
+def test_repair_pass_keeps_ranked_order(flow, monkeypatch) -> None:
+    flow.controller.settings.favorites = ["d", "c"]
+    tried = Harness(monkeypatch, [BAD, GOOD], lambda names: _report(names, winner="d"))
+    flow.start()
+    assert tried.passes == [["d", "c", "b"]]
