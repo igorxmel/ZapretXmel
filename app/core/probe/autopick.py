@@ -153,6 +153,10 @@ class Report:
         return [score for score in self.scores if not score.is_baseline]
 
     @property
+    def ended_at_baseline(self) -> bool:
+        return self.stopped_early and not self.strategies
+
+    @property
     def ranked(self) -> list[StrategyScore]:
         return sorted(self.strategies, key=lambda score: score.sort_key)
 
@@ -204,6 +208,12 @@ class Report:
         if not self.scores:
             return "Прогон не дал результатов."
 
+        if self.ended_at_baseline:
+            return (
+                "Выбранные сервисы уже работают без обхода. "
+                "Подбор завершён после базового замера, стратегии не запускались."
+            )
+
         baseline, best = self.baseline, self.best
 
         if best is not None:
@@ -246,6 +256,24 @@ class Report:
             "Ни одна стратегия не дала рабочего результата. Загляните в «Диагностику» — "
             "скорее всего, мешает что-то в системе."
         )
+
+
+def _baseline_passed(baseline: StrategyScore, chosen: list[Service]) -> bool:
+    """Требуем результаты всех проб по сервисам, на которые может влиять обход."""
+    required = [service for service in chosen if service.measures_bypass]
+    passed = {result.service: result for result in baseline.judged_services if result.works}
+    for service in required:
+        result = passed.get(service.name)
+        if result is None:
+            return False
+        if service.kind == "discord":
+            if result.total != service.size:
+                return False
+        else:
+            targets = {check.target for check in result.checks}
+            if any(target.name not in targets for target in service.targets):
+                return False
+    return bool(required)
 
 
 def _beats(candidate: StrategyScore, baseline: StrategyScore) -> bool:
@@ -380,7 +408,8 @@ class AutoPicker:
         """Перебирает стратегии и возвращает отчёт.
 
         `stop_when` останавливает перебор на первой стратегии, для которой он верен, —
-        обычно «работает всё». Замер без обхода под него не попадает.
+        обычно «работает всё». В режиме по сервисам сначала проверяем, не
+        работает ли всё уже без обхода.
 
         `done` — стратегии, уже проверенные прерванным подбором: их не гоняем заново, а
         берём как есть. Замер без обхода всё равно делается свежий. `on_checkpoint`
@@ -425,8 +454,15 @@ class AutoPicker:
             if on_strategy_done:
                 on_strategy_done(baseline)
 
+            if (
+                specs and stop_when is not None and not is_dpi and not self.cancel.is_set()
+                and _baseline_passed(baseline, chosen)
+            ):
+                report.stopped_early = True
+
             earlier = {score.name: score for score in done or [] if not score.is_baseline}
-            for index, spec in enumerate(specs, start=1):
+            remaining = [] if report.ended_at_baseline else specs
+            for index, spec in enumerate(remaining, start=1):
                 if self.cancel.is_set():
                     report.cancelled = True
                     break
@@ -612,6 +648,7 @@ def save_report(report: Report) -> Path:
         "started_at": report.started_at,
         "finished_at": report.finished_at,
         "cancelled": report.cancelled,
+        "ended_at_baseline": report.ended_at_baseline,
         "checked": report.checked,
         "best": best.name if best else "",
         "verdict": report.verdict,

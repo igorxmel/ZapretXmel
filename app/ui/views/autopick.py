@@ -643,8 +643,11 @@ class AutoPickView(QWidget):
         self._verdict.setStyleSheet(f"color: {COLORS['text_dim']};")
         self._verdict.setText(
             f"Проверяю {len(specs)} стратегий по {what}, плюс замер без обхода…"
-            + (" Начинаю с тех, что работали раньше, и остановлюсь на первой рабочей."
-               if stop_early else "")
+            + (
+                " Если сервисы уже работают без обхода, закончу на базовом замере. "
+                "Иначе начну с проверенных стратегий и остановлюсь на первой рабочей."
+                if stop_early else ""
+            )
             + (f" {len(done)} уже проверены в прошлый раз." if done else "")
         )
         ignored = coverage.uncovered_target_names()
@@ -803,7 +806,7 @@ class AutoPickView(QWidget):
 
         # Жёлтым помечается и отсутствие победителя, и победитель с
         # недочинёнными сервисами: и то, и другое требует внимания.
-        unfinished = best is None or bool(best.broken_services)
+        unfinished = not report.ended_at_baseline and (best is None or bool(best.broken_services))
         self._verdict.setStyleSheet(
             f"color: {COLORS['warning'] if unfinished else COLORS['success']};"
         )
