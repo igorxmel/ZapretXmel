@@ -109,6 +109,7 @@ def install_return_bar(form, surface, on_return) -> None:
         GraphicsUnit,
         Pen,
         Point,
+        PointF,
         Region,
         Size,
         SystemColors,
@@ -209,27 +210,31 @@ def install_return_bar(form, surface, on_return) -> None:
         is_return = button.Name == "shell-return"
         if not high_contrast:
             draw_outline(button, graphics, accent if is_return else edge)
-        x = button.Width // 2 if compact or not is_return else pixels(16)
+        x = button.Width // 2 if compact or not is_return else pixels(17)
         y = button.Height // 2
 
-        def line(x1, y1, x2, y2):
-            graphics.DrawLine(pen, x + pixels(x1), y + pixels(y1), x + pixels(x2), y + pixels(y2))
+        def point(dx, dy):
+            return PointF(x + dx * scale, y + dy * scale)
 
-        with Pen(button.ForeColor, 1.5 * scale) as pen:
+        with GraphicsPath() as icon, Pen(button.ForeColor, 2 * scale) as pen:
             pen.StartCap = pen.EndCap = LineCap.Round
             pen.LineJoin = LineJoin.Round
             if is_return:
-                line(-5, -1, -1, -5)
-                line(-5, -1, -1, 3)
-                line(-5, -1, 3, -1)
-                line(3, -1, 5, 1)
-                line(5, 1, 5, 5)
+                # Chevron and curved shaft use the same rounded strokes as the window icons.
+                icon.AddLine(point(-1.5, -6), point(-6.5, -1))
+                icon.AddLine(point(-6.5, -1), point(-1.5, 4))
+                icon.StartFigure()
+                icon.AddLine(point(-6, -1), point(2.5, -1))
+                icon.AddBezier(point(2.5, -1), point(5.5, -1), point(6.5, 0.5), point(6.5, 4))
             elif button.Name == "shell-return-toggle":
                 direction = 1 if compact else -1
-                line(-3 * direction, -4, direction * 2, 0)
-                line(direction * 2, 0, -3 * direction, 4)
+                side = -3 * direction
+                tip = 3 * direction
+                icon.AddLine(point(side, -5.5), point(tip, 0))
+                icon.AddLine(point(tip, 0), point(side, 5.5))
             else:
-                line(-5, 0, 5, 0)
+                icon.AddLine(point(-5, 0), point(5, 0))
+            graphics.DrawPath(pen, icon)
 
     for button in (action, toggle, hide):
         button.Paint += paint_icon
@@ -245,7 +250,7 @@ def install_return_bar(form, surface, on_return) -> None:
             action_width = button_height
             action.Padding = forms.Padding(0)
             if not compact:
-                action.Padding = forms.Padding(pixels(23), 0, pixels(5), 0)
+                action.Padding = forms.Padding(pixels(28), 0, pixels(5), 0)
                 action_width = action.GetPreferredSize(Size.Empty).Width + pixels(8)
             set_button_size(action, action_width, button_height)
             set_button_size(toggle, button_height, button_height)
