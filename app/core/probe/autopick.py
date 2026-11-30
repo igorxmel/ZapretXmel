@@ -25,9 +25,11 @@ import statistics
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 
 from app.core import ipset, paths, winws
@@ -144,10 +146,15 @@ class Report:
     # Кого перепроверили вторым замером и сколько стратегий взято из прерванного подбора.
     rechecked: list[str] = field(default_factory=list)
     resumed: int = 0
+    timings: dict[str, float] = field(default_factory=dict)
 
     @property
     def strategies(self) -> list[StrategyScore]:
         return [score for score in self.scores if not score.is_baseline]
+
+    @property
+    def ended_at_baseline(self) -> bool:
+        return self.stopped_early and not self.strategies
 
     @property
     def ranked(self) -> list[StrategyScore]:
@@ -201,6 +208,12 @@ class Report:
         if not self.scores:
             return "Прогон не дал результатов."
 
+        if self.ended_at_baseline:
+            return (
+                "Выбранные сервисы уже работают без обхода. "
+                "Подбор завершён после базового замера, стратегии не запускались."
+            )
+
         baseline, best = self.baseline, self.best
 
         if best is not None:
@@ -243,6 +256,24 @@ class Report:
             "Ни одна стратегия не дала рабочего результата. Загляните в «Диагностику» — "
             "скорее всего, мешает что-то в системе."
         )
+
+
+def _baseline_passed(baseline: StrategyScore, chosen: list[Service]) -> bool:
+    """Требуем результаты всех проб по сервисам, на которые может влиять обход."""
+    required = [service for service in chosen if service.measures_bypass]
+    passed = {result.service: result for result in baseline.judged_services if result.works}
+    for service in required:
+        result = passed.get(service.name)
+        if result is None:
+            return False
+        if service.kind == "discord":
+            if result.total != service.size:
+                return False
+        else:
+            targets = {check.target for check in result.checks}
+            if any(target.name not in targets for target in service.targets):
+                return False
+    return bool(required)
 
 
 def _beats(candidate: StrategyScore, baseline: StrategyScore) -> bool:
@@ -349,6 +380,16 @@ class AutoPicker:
         self.dpi_limit = dpi_limit
         self.cancel = threading.Event()
         self._payload: Path | None = None
+        self._timings: dict[str, float] = {}
+
+    @contextmanager
+    def _timed(self, stage: str):
+        totals = self._timings
+        start = perf_counter()
+        try:
+            yield
+        finally:
+            totals[stage] = totals.get(stage, 0.0) + perf_counter() - start
 
     def stop(self) -> None:
         self.cancel.set()
@@ -367,7 +408,8 @@ class AutoPicker:
         """Перебирает стратегии и возвращает отчёт.
 
         `stop_when` останавливает перебор на первой стратегии, для которой он верен, —
-        обычно «работает всё». Замер без обхода под него не попадает.
+        обычно «работает всё». В режиме по сервисам сначала проверяем, не
+        работает ли всё уже без обхода.
 
         `done` — стратегии, уже проверенные прерванным подбором: их не гоняем заново, а
         берём как есть. Замер без обхода всё равно делается свежий. `on_checkpoint`
@@ -376,6 +418,8 @@ class AutoPicker:
         Чужие запущенные экземпляры winws и режим ipset восстанавливаются в
         исходное состояние, даже если прогон прервали.
         """
+        started = perf_counter()
+        self._timings = {}
         self.cancel.clear()
         chosen = chosen or []
         dpi_targets = dpi_targets or []
@@ -391,6 +435,7 @@ class AutoPicker:
             if is_dpi
             else [service.name for service in chosen],
             planned=len(specs),
+            timings=self._timings,
         )
 
         try:
@@ -402,14 +447,22 @@ class AutoPicker:
 
             self._say(on_progress, "Замеряю, как всё работает без обхода…")
             winws.kill_all()
-            baseline = self._measure(chosen, dpi_targets, BASELINE_NAME, is_baseline=True)
+            with self._timed("baseline"):
+                baseline = self._measure(chosen, dpi_targets, BASELINE_NAME, is_baseline=True)
             report.baseline = baseline
             report.scores.append(baseline)
             if on_strategy_done:
                 on_strategy_done(baseline)
 
+            if (
+                specs and stop_when is not None and not is_dpi and not self.cancel.is_set()
+                and _baseline_passed(baseline, chosen)
+            ):
+                report.stopped_early = True
+
             earlier = {score.name: score for score in done or [] if not score.is_baseline}
-            for index, spec in enumerate(specs, start=1):
+            remaining = [] if report.ended_at_baseline else specs
+            for index, spec in enumerate(remaining, start=1):
                 if self.cancel.is_set():
                     report.cancelled = True
                     break
@@ -431,7 +484,14 @@ class AutoPicker:
             # Перепроверка — только в полном прогоне: с галочкой «до первой рабочей»
             # человек просил скорость, а не точное место в таблице.
             if stop_when is None and not (is_dpi or report.cancelled):
-                self._recheck_leaders(report, specs, chosen, dpi_targets, on_progress)
+                # Повторные проверки считаем отдельно. Их запуск и сетевые
+                # пробы не должны второй раз попадать в сумму основного прохода.
+                with self._timed("recheck"):
+                    self._timings = {}
+                    try:
+                        self._recheck_leaders(report, specs, chosen, dpi_targets, on_progress)
+                    finally:
+                        self._timings = report.timings
         finally:
             winws.kill_all()
             if is_dpi and original_ipset != "any":
@@ -444,6 +504,9 @@ class AutoPicker:
                 winws.restore(foreign)
 
         report.finished_at = datetime.now().isoformat(timespec="seconds")
+        total = perf_counter() - started
+        report.timings["other"] = max(0.0, total - sum(report.timings.values()))
+        report.timings["total"] = total
         return report
 
     def _recheck_leaders(
@@ -488,23 +551,27 @@ class AutoPicker:
         dpi_targets: list[DpiTarget],
         on_progress: OnProgress | None,
     ) -> StrategyScore:
-        winws.kill_all()
-        process = winws.WinwsProcess()
+        with self._timed("startup"):
+            winws.kill_all()
+            process = winws.WinwsProcess()
+            try:
+                process.start(spec)
+            except (OSError, RuntimeError) as error:
+                log.warning("Стратегия %s не запустилась: %s", spec.name, error)
+                return StrategyScore(name=spec.name, started=False)
 
         try:
-            process.start(spec)
-        except (OSError, RuntimeError) as error:
-            log.warning("Стратегия %s не запустилась: %s", spec.name, error)
-            return StrategyScore(name=spec.name, started=False)
-
-        try:
-            if not winws.wait_until_ready():
+            with self._timed("startup"):
+                ready = winws.wait_until_ready()
+            if not ready:
                 self._say(on_progress, f"  {spec.name}: процесс winws не появился")
                 return StrategyScore(name=spec.name, started=False)
-            return self._measure(chosen, dpi_targets, spec.name)
+            with self._timed("probes"):
+                return self._measure(chosen, dpi_targets, spec.name)
         finally:
-            process.stop()
-            winws.kill_all()
+            with self._timed("cleanup"):
+                process.stop()
+                winws.kill_all()
 
     def _check_services(
         self, chosen: list[Service]
@@ -581,9 +648,11 @@ def save_report(report: Report) -> Path:
         "started_at": report.started_at,
         "finished_at": report.finished_at,
         "cancelled": report.cancelled,
+        "ended_at_baseline": report.ended_at_baseline,
         "checked": report.checked,
         "best": best.name if best else "",
         "verdict": report.verdict,
+        "timings_seconds": {stage: round(seconds, 3) for stage, seconds in report.timings.items()},
         "scores": [
             {
                 **{

@@ -23,8 +23,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+from threading import Lock
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.ssl_ import create_urllib3_context
 
 log = logging.getLogger(__name__)
 
@@ -76,12 +81,62 @@ def _timed(start: float) -> float:
     return round((time.monotonic() - start) * 1000, 1)
 
 
+_ca_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def _load_ca_context(bundle: str, modified_ns: int, size: int) -> ssl.SSLContext:  # noqa: ARG001
+    context = create_urllib3_context(cert_reqs=ssl.CERT_REQUIRED)
+    context.load_verify_locations(cafile=bundle)
+    return context
+
+
+class _FreshProbeAdapter(HTTPAdapter):
+    """Переиспользует доверенный CA-набор, а не TCP-соединение."""
+
+    _probe_context: ssl.SSLContext | None = None
+
+    def build_connection_pool_key_attributes(self, request, verify, cert=None):
+        host, options = super().build_connection_pool_key_attributes(request, verify, cert)
+        self._probe_context = None
+        if host["scheme"] == "https" and verify is True and cert is None:
+            bundle = Path(requests.certs.where())
+            try:
+                state = bundle.stat()
+                with _ca_lock:
+                    self._probe_context = _load_ca_context(
+                        str(bundle), state.st_mtime_ns, state.st_size
+                    )
+            except OSError:
+                # Штатный адаптер обработает недоступную связку сертификатов.
+                return host, options
+            options.update(ssl_context=self._probe_context, cert_reqs=ssl.CERT_REQUIRED)
+        return host, options
+
+    def cert_verify(self, conn, url, verify, cert) -> None:
+        # Пропускаем повторное чтение CA только после того, как библиотека
+        # действительно создала пул с нашим проверяющим контекстом.
+        if not (
+            verify is True and cert is None and self._probe_context is not None
+            and getattr(conn, "conn_kw", {}).get("ssl_context") is self._probe_context
+        ):
+            super().cert_verify(conn, url, verify, cert)
+
+
+def _get(url: str, timeout: int) -> requests.Response:
+    headers = {"User-Agent": USER_AGENT}
+    if not hasattr(HTTPAdapter, "build_connection_pool_key_attributes"):
+        return requests.get(url, timeout=timeout, headers=headers)
+    # Запросы разных стратегий всегда идут через разные соединения.
+    with requests.Session() as session:
+        session.mount("https://", _FreshProbeAdapter())
+        return session.get(url, timeout=timeout, headers=headers)
+
+
 def check_api(timeout: int = DEFAULT_TIMEOUT) -> StepResult:
     started = time.monotonic()
     try:
-        response = requests.get(
-            API_GATEWAY, timeout=timeout, headers={"User-Agent": USER_AGENT}
-        )
+        response = _get(API_GATEWAY, timeout)
         ok = response.status_code == 200 and "url" in response.text
         detail = f"код {response.status_code}"
     except requests.RequestException as error:
@@ -127,9 +182,7 @@ def check_gateway(host: str = GATEWAY_HOST, timeout: int = DEFAULT_TIMEOUT) -> S
 def check_cdn(timeout: int = DEFAULT_TIMEOUT) -> StepResult:
     started = time.monotonic()
     try:
-        response = requests.get(
-            CDN_URL, timeout=timeout, headers={"User-Agent": USER_AGENT}
-        )
+        response = _get(CDN_URL, timeout)
         ok = response.status_code == 200 and len(response.content) > 0
         detail = f"код {response.status_code}, {len(response.content)} байт"
     except requests.RequestException as error:

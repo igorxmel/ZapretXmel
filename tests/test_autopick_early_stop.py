@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+import json
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
 
 from app.core import repair, stability
 from app.core.probe import autopick
-from app.core.probe.services import CheckResult, ServiceResult
+from app.core.probe.services import CheckResult, Service, ServiceResult
+from app.core.probe.targets import Target
 
 
 def _score(name: str, *working: bool) -> autopick.StrategyScore:
@@ -67,6 +70,50 @@ def test_stops_on_the_first_strategy_where_everything_works(picker) -> None:
     assert "проверено 2 из 3" in report.verdict
 
 
+@pytest.mark.parametrize(
+    ("fast", "results", "should_skip"),
+    [
+        (True, [[("a", True), ("a", True), ("b", True)]], True),
+        (True, [[("a", True), ("b", False)]], False),
+        (True, [[("a", True)]], False),
+        (False, [[("a", True), ("b", True)]], False),
+    ],
+)
+def test_healthy_baseline_skips_strategies_only_in_fast_mode(
+    picker, monkeypatch, fast, results, should_skip,
+) -> None:
+    service = Service("sites", targets=[
+        Target("a", "https://example.com"), Target("b", "https://example.org"),
+    ])
+    groups = [
+        ServiceResult("sites", [CheckResult(name, ok, "", target=name) for name, ok in checks])
+        for checks in results
+    ]
+    baseline = autopick.build_services_score(autopick.BASELINE_NAME, groups, [], is_baseline=True)
+    monkeypatch.setattr(picker, "_measure", lambda *args, **kw: baseline)
+    picker.outcomes["test"] = _score("test", True)
+
+    report = picker.run(_specs("test"), [service], stop_when=_all_work if fast else None)
+    assert report.ended_at_baseline is should_skip
+    assert picker.tried == ([] if should_skip else ["test"])
+    if should_skip:
+        assert report.best is None
+        assert "стратегии не запускались" in report.verdict
+        assert "startup" not in report.timings
+
+
+def test_ping_only_baseline_does_not_end_fast_search(picker, monkeypatch) -> None:
+    service = Service("ping", targets=[Target("dns", ping_host="127.0.0.1")])
+    group = ServiceResult("ping", [CheckResult("dns", True, "")], measures_bypass=False)
+    baseline = autopick.build_services_score(autopick.BASELINE_NAME, [group], [], is_baseline=True)
+    monkeypatch.setattr(picker, "_measure", lambda *args, **kw: baseline)
+    picker.outcomes["test"] = _score("test", True)
+
+    report = picker.run(_specs("test"), [service], stop_when=_all_work)
+    assert not report.ended_at_baseline
+    assert picker.tried == ["test"]
+
+
 def test_without_the_tick_every_strategy_is_tried(picker) -> None:
     picker.outcomes.update(a=_score("a", True, True), b=_score("b", True, True))
 
@@ -119,3 +166,31 @@ def test_timing_estimates_from_strategies_already_done() -> None:
     # С остановкой на первой рабочей оценка — потолок: подбор может кончиться раньше.
     assert timing(10, 5, 22, True) == "Прошло 0:10 · осталось не больше 0:34"
     assert timing(70, 22, 22, False) == "Прошло 1:10"
+
+
+def test_phase_timings_keep_recheck_separate_and_persist(picker, monkeypatch, tmp_path) -> None:
+    ticks = count()
+    monkeypatch.setattr(autopick, "perf_counter", lambda: float(next(ticks)))
+    monkeypatch.setattr(autopick.paths, "history_dir", lambda: tmp_path)
+
+    def run_one(spec, *_args):
+        for name in ("startup", "probes", "cleanup"):
+            with picker._timed(name):
+                pass
+        return _score(spec.name, True, True)
+
+    monkeypatch.setattr(picker, "_run_one", run_one)
+    report = picker.run(_specs("a", "b"))
+    assert report.rechecked == ["a", "b"]
+    assert report.timings["baseline"] == 1
+    assert report.timings["startup"] == report.timings["probes"] == report.timings["cleanup"] == 2
+    assert report.timings["recheck"] > 0
+    assert report.timings["total"] == sum(
+        value for name, value in report.timings.items() if name != "total"
+    )
+    saved = json.loads(autopick.save_report(report).read_text(encoding="utf-8"))
+    assert saved["timings_seconds"] == report.timings
+
+    resumed = picker.run(_specs("a", "b"), stop_when=_all_work, done=report.ranked)
+    assert resumed.resumed == 1
+    assert "startup" not in resumed.timings and "recheck" not in resumed.timings

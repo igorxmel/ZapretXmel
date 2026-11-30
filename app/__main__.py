@@ -298,6 +298,10 @@ def uninstall_for_setup() -> int:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--smoke-webview-host"]:
+        from app.core.webview_launch import smoke_embedded_host
+
+        return smoke_embedded_host()
     # Проверка собранной версии: никакого интерфейса, только убедиться, что
     # программа вообще запускается и все модули внутри .exe на месте. Иначе
     # сломанную сборку обнаруживает уже пользователь — окно просто не
@@ -377,6 +381,11 @@ def main() -> int:
     from app.ui.shell import MainWindow
 
     window = MainWindow(settings)
+    demo = next(
+        (arg for arg in sys.argv[1:] if arg == "--web-ui-demo" or arg.startswith("--web-ui-demo=")),
+        None,
+    )
+    window.open_saved_shell_on_present = bool(settings.desktop_shell and not checking and not demo)
     if settings.start_minimized or singleton.TRAY_FLAG in sys.argv:
         window.hide()
     else:
@@ -384,6 +393,11 @@ def main() -> int:
 
     if checking:
         smoke.run(app, window)
+    elif demo:
+        from app.ui.web_demo import start_demo
+
+        _, separator, package = demo.partition("=")
+        start_demo(app, window, package_name=package if separator else "console")
 
     return app.exec()
 

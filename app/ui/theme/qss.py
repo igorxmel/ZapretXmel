@@ -27,6 +27,7 @@ def build_stylesheet() -> str:
     chevron_hover = _asset_url(f"chevron{tint}-hover.png")
     chevron_up = _asset_url(f"chevron-up{tint}.png")
     chevron_up_hover = _asset_url(f"chevron-up{tint}-hover.png")
+    checkbox_check = _asset_url("icons/checkbox-check.svg")
     return f"""
     QWidget {{
         background: {c["bg"]};
@@ -444,7 +445,12 @@ def build_stylesheet() -> str:
         border-radius: {r["sm"]}px;
         background: {c["bg"]};
     }}
-    QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+    QCheckBox::indicator:checked {{
+        image: url("{checkbox_check}");
+        background: #f2f2f3;
+        border-color: {c["border_strong"]};
+    }}
+    QRadioButton::indicator:checked {{
         background: {c["accent"]};
         border-color: {c["accent"]};
     }}

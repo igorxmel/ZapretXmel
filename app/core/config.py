@@ -12,7 +12,7 @@ import logging
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal
 
-from app.core import paths
+from app.core import paths, ui_packages
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,8 @@ class Settings:
     start_proxy_on_launch: bool = False
     autostart_with_windows: bool = False
     start_minimized: bool = False
+    # Пусто — стандартное окно, builtin — встроенный Пульт, github:<id> — каталог.
+    desktop_shell: str = ""
     # Мини-окно: только главные кнопки, выбор стратегии и проверка.
     compact_mode: bool = False
     minimize_to_tray: bool = True
@@ -136,6 +138,12 @@ class Settings:
                 data.update(card_style="flat", smooth_pages=False, floating_toasts=False)
             else:
                 data["card_style"] = "gradient"
+        shell = data.get("desktop_shell", "")
+        if not isinstance(shell, str) or (
+            shell not in ("", "builtin")
+            and not (shell.startswith("github:") and ui_packages.PACKAGE_ID.fullmatch(shell[7:]))
+        ):
+            data.pop("desktop_shell", None)
         ai_raw = data.pop("ai", {})
         settings = cls(**data)
         if isinstance(ai_raw, dict):

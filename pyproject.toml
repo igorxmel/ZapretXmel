@@ -19,6 +19,7 @@ dependencies = [
 ai = [
     "anthropic>=1.0",
 ]
+webview = ["pywebview==6.2.1"]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",

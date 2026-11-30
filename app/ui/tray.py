@@ -279,9 +279,9 @@ class Tray(QSystemTrayIcon):
 
         menu.addSeparator()
 
-        show_action = QAction("Открыть окно", menu)
-        show_action.triggered.connect(self.show_requested.emit)
-        menu.addAction(show_action)
+        self._show_action = QAction("Открыть окно", menu)
+        self._show_action.triggered.connect(self.show_requested.emit)
+        menu.addAction(self._show_action)
 
         quit_action = QAction("Выход", menu)
         quit_action.triggered.connect(self.quit_requested.emit)
@@ -291,6 +291,10 @@ class Tray(QSystemTrayIcon):
         self.setContextMenu(menu)
         self.activated.connect(self._on_activated)
         controller.status_changed.connect(self.apply_status)
+
+    def set_desktop_shell(self, active: bool) -> None:
+        title = "Вернуться к стандартному интерфейсу" if active else "Открыть окно"
+        self._show_action.setText(title)
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         # Одиночный щелчок левой кнопкой открывает окно: двойной тут непривычен,

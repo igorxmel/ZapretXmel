@@ -244,6 +244,10 @@ class SettingsView(QWidget):
         self._theme.currentTextChanged.connect(self._change_theme)
         body.addWidget(self._theme)
 
+        shells = QPushButton("Оболочки сообщества…")
+        shells.clicked.connect(self._show_shell_picker)
+        body.addWidget(shells)
+
         body.addWidget(QLabel("Значок в трее"))
         self._tray_style = QComboBox()
         for title in TRAY_STYLES:
@@ -997,28 +1001,39 @@ class SettingsView(QWidget):
         found = fonts.support(self._font_name.text())
         if not found.family:
             return
-        self._show_font_support(found.family)
+        self._show_font_support(found)
         if found.usable:
             self._font_name.setText(found.family)
             self._set_font(found.family, note=False)
 
     def _set_font(self, family: str, note: bool = True) -> None:
         settings = self.controller.settings
+        applied = fonts.apply(family)
+        if family and applied != family:
+            self._show_font_support(family)
+            return
         settings.ui_font = family
         settings.save()
-        fonts.apply(family)
         use_theme(settings.theme)
         if note:
             self._show_font_support(family or fonts.SYSTEM)
 
-    def _show_font_support(self, family: str) -> None:
-        found = fonts.support(family)
+    def _show_font_support(self, family: str | fonts.Support) -> None:
+        found = fonts.support(family) if isinstance(family, str) else family
         tone = (
             COLORS["success"] if found.complete
             else COLORS["warning"] if found.usable else COLORS["danger"]
         )
         self._font_note.setText(found.describe())
         self._font_note.setStyleSheet(f"color: {tone};")
+
+    def _show_shell_picker(self) -> None:
+        from app.ui.shell_picker import picker_for
+
+        picker = picker_for(self.window())
+        picker.show()
+        picker.raise_()
+        picker.activateWindow()
 
     def _save_look(self, *_args) -> None:
         if self._loading:

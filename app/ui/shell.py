@@ -153,6 +153,8 @@ class MainWindow(FramelessWindow):
 
         # Повторный запуск не открывает второе окно, а просит это, — и показывать
         # его надлежит самому окну, иначе свёрнутое в трей не оживает (см. activation.py).
+        self.open_saved_shell_on_present = False
+        self.saved_shell_starting = False
         self._activation = ActivationListener(self)
         self._activation.activated.connect(self.present)
         self._activation.start()
@@ -678,7 +680,7 @@ class MainWindow(FramelessWindow):
         status = self.controller.refresh()
         self.navigate("dashboard")
 
-        if not self.settings.first_run_done:
+        if not self.settings.first_run_done and not self.settings.desktop_shell:
             self.show_welcome()
             return
 
@@ -1093,6 +1095,20 @@ class MainWindow(FramelessWindow):
         поднимать окно запрещает, и оно открывается где-то позади. Поэтому
         просим систему отдельно (`app/core/foreground.py`).
         """
+        if self.open_saved_shell_on_present:
+            self.open_saved_shell_on_present = False
+            self.saved_shell_starting = True
+            from app.ui.shell_picker import picker_for
+
+            QTimer.singleShot(0, picker_for(self).open_saved)
+            QTimer.singleShot(25_000, lambda: self.finish_saved_shell_start(False))
+            return
+
+        if self.saved_shell_starting or getattr(self, "_web_ui_active", False):
+            from app.ui.web_demo import leave_desktop_shell
+
+            self.saved_shell_starting = False
+            leave_desktop_shell(self)
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -1101,6 +1117,14 @@ class MainWindow(FramelessWindow):
         if self._whats_new_pending:
             self._whats_new_pending = False
             self._show_whats_new()
+
+    def finish_saved_shell_start(self, ready: bool) -> None:
+        if not self.saved_shell_starting:
+            return
+        if ready:
+            self.saved_shell_starting = False
+        else:
+            self.present()
 
     def showEvent(self, event) -> None:  # noqa: N802 — имя задано Qt
         """Пересчитывает полоску меню, когда окно наконец показали.
@@ -1116,6 +1140,21 @@ class MainWindow(FramelessWindow):
             QTimer.singleShot(0, lambda: self._move_nav_mark(button))
 
     def _restore_window(self) -> None:
+        if getattr(self, "_web_ui_active", False):
+            self.use_standard_shell()
+        else:
+            self.present()
+
+    def use_standard_shell(self) -> None:
+        from app.ui.web_demo import leave_desktop_shell
+
+        leave_desktop_shell(self)
+        if self.settings.desktop_shell:
+            self.settings.desktop_shell = ""
+            try:
+                self.settings.save()
+            except OSError:
+                log.warning("Не удалось сохранить стандартный интерфейс", exc_info=True)
         self.present()
 
     def quit(self) -> None:

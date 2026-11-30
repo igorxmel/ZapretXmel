@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
 
-from app.core.probe import http, quick, services
+from app.core.probe import discord, http, quick, services
 from app.core.probe.services import CheckResult, Service, ServiceResult
 from app.core.probe.targets import Target
 
@@ -248,3 +249,54 @@ def test_capabilities_are_measured_once_across_threads(monkeypatch: pytest.Monke
     http._detect_protocols.cache_clear()
 
     assert len(calls) == len(http.PROTOCOLS)
+
+
+def test_protocol_capabilities_probe_in_parallel_and_preserve_order(monkeypatch) -> None:
+    barrier = Barrier(len(http.PROTOCOLS), timeout=3)
+
+    def fake_run(command, **_kwargs):
+        barrier.wait()
+        if "1.3" in command:
+            return SimpleNamespace(stderr="TLS 1.3 not supported")
+        if "1.2" in command:
+            raise OSError("network unavailable")
+        return SimpleNamespace(stderr="")
+
+    monkeypatch.setattr(http, "curl_available", lambda: True)
+    monkeypatch.setattr(http.subprocess, "run", fake_run)
+    http._detect_protocols.cache_clear()
+    try:
+        assert http.supported_protocols() == http.PROTOCOLS[:2]
+    finally:
+        http._detect_protocols.cache_clear()
+
+
+def test_discord_adapter_reuses_only_verified_default_context(monkeypatch, tmp_path) -> None:
+    if not hasattr(discord.HTTPAdapter, "build_connection_pool_key_attributes"):
+        pytest.skip("В этой версии Requests адаптер использует штатный транспорт.")
+
+    calls = []
+    ca = tmp_path / "ca.pem"
+    ca.write_text("fixture", encoding="utf-8")
+    context = object()
+    monkeypatch.setattr(discord.requests.certs, "where", lambda: str(ca))
+    monkeypatch.setattr(discord, "_load_ca_context", lambda *_: context)
+    monkeypatch.setattr(
+        discord.HTTPAdapter, "cert_verify",
+        lambda self, conn, url, verify, cert: calls.append(verify),
+    )
+    request = discord.requests.Request("GET", "https://example.com/").prepare()
+    adapter = discord._FreshProbeAdapter()
+    _, options = adapter.build_connection_pool_key_attributes(request, True)
+
+    assert options["ssl_context"] is context
+    assert options["cert_reqs"] == discord.ssl.CERT_REQUIRED
+    conn = SimpleNamespace(conn_kw={"ssl_context": context})
+    adapter.cert_verify(conn, request.url, True, None)
+    assert not calls
+
+    adapter.cert_verify(SimpleNamespace(conn_kw={}), request.url, True, None)
+    _, custom = adapter.build_connection_pool_key_attributes(request, str(ca))
+    assert custom.get("ssl_context") is not context
+    adapter.cert_verify(conn, request.url, str(ca), None)
+    assert calls == [True, str(ca)]

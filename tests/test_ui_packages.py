@@ -1,0 +1,74 @@
+"""Пакет разрешён локальным каталогом и хранится как проверенный снимок."""
+
+import hashlib
+import json
+from pathlib import Path
+from shutil import copytree
+
+import pytest
+
+from app.core.ui_packages import PackageError, load_catalog, load_desktop_package, load_package
+
+CATALOG = Path(__file__).resolve().parents[1] / "assets/web-ui-demo"
+
+
+def test_demo_is_registered_and_can_be_served():
+    assert "console" in load_catalog(CATALOG)
+    routes = load_package(CATALOG, "console")
+    assert routes["/"] == routes["/index.html"]
+    assert routes["/app.js"][0] == "text/javascript"
+    assert load_desktop_package(CATALOG, "console").missing == ()
+
+
+def test_unlisted_package_is_rejected():
+    with pytest.raises(PackageError, match="отсутствует в каталоге"):
+        load_package(CATALOG, "../console")
+
+
+@pytest.mark.parametrize("file", ["manifest.json", "app.js"])
+def test_changed_package_is_rejected(tmp_path, file):
+    catalog = tmp_path / "catalog"
+    copytree(CATALOG, catalog)
+    target = catalog / "console" / file
+    target.write_bytes(target.read_bytes() + b" ")
+    with pytest.raises(PackageError, match="Контрольная сумма не совпала"):
+        load_package(catalog, "console")
+
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("missing-feature", "Укажите поддержку всех"),
+        ("missing-check", "нужен сценарий"),
+        ("empty-step", "укажите шаги"),
+        ("declared-missing", ""),
+    ],
+)
+def test_manifest_declares_features_and_covers_each_with_a_check(tmp_path, change, error):
+    catalog = tmp_path / "catalog"
+    copytree(CATALOG, catalog)
+    path = catalog / "console" / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    if change == "missing-feature":
+        del manifest["features"]["proxy"]
+    elif change == "missing-check":
+        del manifest["checks"]["proxy"]
+    elif change == "empty-step":
+        manifest["checks"]["proxy"]["steps"] = ["  "]
+    else:
+        manifest["features"]["proxy"] = False
+        del manifest["checks"]["proxy"]
+
+    content = json.dumps(manifest, ensure_ascii=False).encode()
+    path.write_bytes(content)
+    index = catalog / "catalog.json"
+    index.write_text(json.dumps(
+        {"schema": 1, "packages": {"console": hashlib.sha256(content).hexdigest()}}
+    ), encoding="utf-8")
+    if error:
+        with pytest.raises(PackageError, match=error):
+            load_desktop_package(catalog, "console")
+    else:
+        package = load_desktop_package(catalog, "console")
+        assert package.missing == ("Управление Telegram-прокси",)

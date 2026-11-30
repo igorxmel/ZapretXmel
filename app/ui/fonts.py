@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from PyQt6.QtGui import QFontDatabase
+from PyQt6.QtGui import QFont, QFontDatabase, QFontMetricsF
 
 from app.core import paths
 from app.ui.theme.tokens import FONTS
@@ -36,6 +36,7 @@ class Support:
     found: bool
     cyrillic: bool = False
     latin: bool = False
+    problem: str = ""
 
     def describe(self) -> str:
         if not self.found:
@@ -43,6 +44,8 @@ class Support:
                 f"Шрифт «{self.family}» не найден. Проверьте название — оно должно "
                 "совпадать с тем, что видно в «Параметры → Шрифты»."
             )
+        if self.problem:
+            return self.problem
         if self.cyrillic and self.latin:
             return "Есть и русские, и латинские буквы."
         if self.latin:
@@ -57,11 +60,11 @@ class Support:
     @property
     def usable(self) -> bool:
         """Можно ставить шрифтом интерфейса: есть хотя бы один из двух алфавитов."""
-        return self.found and (self.cyrillic or self.latin)
+        return self.found and not self.problem and (self.cyrillic or self.latin)
 
     @property
     def complete(self) -> bool:
-        return self.found and self.cyrillic and self.latin
+        return self.usable and self.cyrillic and self.latin
 
 
 def load_bundled() -> list[str]:
@@ -92,17 +95,42 @@ def find(name: str) -> str:
     return next((f for f in QFontDatabase.families() if f.casefold() == wanted), "")
 
 
+def layout_problem(family: str, cyrillic: bool, latin: bool) -> str:
+    """Проверяет обычное и полужирное начертания на типичных подписях."""
+    if any(mark in family for mark in ('"', "\\", "\r", "\n")):
+        return "Название этого шрифта нельзя применить к интерфейсу."
+    samples = []
+    if latin:
+        samples.append("ZapretXmel 0123456789 Settings")
+    if cyrillic:
+        samples.append("Стратегии и состояние сети")
+    if not samples:
+        return ""
+    for weight in (QFont.Weight.Normal, QFont.Weight.DemiBold):
+        font = QFont(family)
+        fallback = QFont(SYSTEM)
+        for choice in (font, fallback):
+            choice.setPixelSize(14)
+            choice.setWeight(weight)
+        measured, normal = QFontMetricsF(font), QFontMetricsF(fallback)
+        if not 0.5 * normal.height() <= measured.height() <= 1.4 * normal.height():
+            return "Высота строк этого шрифта может обрезать текст в кнопках и полях."
+        for text in samples:
+            width = measured.horizontalAdvance(text)
+            reference = normal.horizontalAdvance(text)
+            if not 0.4 * reference <= width <= 1.55 * reference:
+                return "Ширина этого шрифта не подходит для подписей и полей интерфейса."
+    return ""
+
+
 def support(name: str) -> Support:
     family = find(name)
     if not family:
         return Support(name.strip(), False)
     systems = QFontDatabase.writingSystems(family)
-    return Support(
-        family,
-        True,
-        cyrillic=QFontDatabase.WritingSystem.Cyrillic in systems,
-        latin=QFontDatabase.WritingSystem.Latin in systems,
-    )
+    cyrillic = QFontDatabase.WritingSystem.Cyrillic in systems
+    latin = QFontDatabase.WritingSystem.Latin in systems
+    return Support(family, True, cyrillic, latin, layout_problem(family, cyrillic, latin))
 
 
 def apply(name: str) -> str:
@@ -114,6 +142,6 @@ def apply(name: str) -> str:
     family = found.family if found is not None and found.usable else ""
     if name and not family:
         # Настройки могли поправить руками, а шрифт — удалить из системы.
-        log.warning("Шрифт «%s» не найден или без букв, остаётся системный", name)
+        log.warning("Шрифт «%s» не прошёл проверку, остаётся системный", name)
     FONTS["ui"] = f'"{family}", {_FALLBACK}' if family else _DEFAULT_STACK
     return family or SYSTEM

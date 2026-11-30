@@ -35,7 +35,7 @@ jobs:
       # подпакет — ошибку обнаруживает уже пользователь, при первом запуске.
       - name: Поставить зависимости
         run: |
-          pip install ".[ai,dev]"
+          pip install ".[ai,dev,webview]"
           pip install pyinstaller
 
       # Каждая проверка — отдельным шагом. В одном шаге PowerShell отдаёт код
@@ -50,6 +50,28 @@ jobs:
       # Установщик собирается Inno Setup — на сборочной машине его может не быть.
       - name: Поставить Inno Setup
         run: choco install innosetup -y --no-progress
+
+      - name: Подготовить WebView2 Runtime для проверки
+        shell: pwsh
+        run: |
+          $key = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $locations = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$key",
+            "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$key"
+          )
+          $present = $locations | ForEach-Object {
+            Get-ItemPropertyValue -LiteralPath $_ -Name pv -ErrorAction SilentlyContinue
+          } | Where-Object { [version]$_ -gt [version]'0.0.0.0' }
+          if (-not $present) {
+            $bootstrapper = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+            $sig = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(?:,|$)') {
+              throw 'Подпись установщика WebView2 не прошла проверку'
+            }
+            $setup = Start-Process $bootstrapper -ArgumentList '/silent','/install' -WindowStyle Hidden -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "WebView2 Runtime: код выхода $($setup.ExitCode)" }
+          }
 
       - name: Собрать
         run: python tools/build_release.py

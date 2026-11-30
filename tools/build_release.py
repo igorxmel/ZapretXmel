@@ -133,6 +133,11 @@ def ensure_dependencies() -> None:
             "    .venv\\Scripts\\pip install pyinstaller"
         ) from None
 
+    try:
+        import webview  # noqa: F401
+    except ImportError:
+        raise SystemExit('не установлен pywebview — выполните pip install ".[webview]"') from None
+
     # Без этого пакета сборка пройдёт, но разбор через Claude в ней молча не
     # заработает — и заметит это уже пользователь.
     try:
@@ -144,7 +149,21 @@ def ensure_dependencies() -> None:
         ) from None
 
 
-def build(onedir: bool = False) -> Path:
+def build_webview_host() -> Path:
+    """Отдельный exe без запроса UAC для запуска через Explorer."""
+    folder = BUILD / "webview"
+    name = "ZapretXmel-WebView"
+    command = [
+        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+        "--onefile", "--windowed", "--noupx", f"--name={name}",
+        f"--distpath={folder}", f"--workpath={BUILD / 'work-webview'}",
+        f"--specpath={folder}", str(ROOT / "tools" / "webview_demo.py"),
+    ]
+    subprocess.run(command, cwd=ROOT, check=True)  # noqa: S603 — локальная сборка
+    return folder / f"{name}.exe"
+
+
+def build(onedir: bool = False, *, webview_host: Path | None = None) -> Path:
     """Собирает программу. Одним файлом — в `dist`, папкой — в `build/onedir`.
 
     Папка не кладётся в `dist`: в релиз она уходит только внутри установщика.
@@ -205,9 +224,16 @@ def build(onedir: bool = False) -> Path:
         f"--runtime-hook={ROOT / 'tools' / 'runtime_hook_clean_env.py'}",
         str(ROOT / "app" / "__main__.py"),
     ]
+    if webview_host is not None:
+        command.insert(-1, f"--add-data={webview_host};assets")
 
     print("собираю:", NAME, __version__, mode)
-    result = subprocess.run(command, cwd=ROOT, check=False)  # noqa: S603
+    # Qt uses Windows ICU. PyInstaller searches PATH in order and can otherwise
+    # bundle an incompatible icuuc.dll from tools such as Poppler.
+    env = os.environ.copy()
+    system32 = Path(env.get("SystemRoot", r"C:\Windows")) / "System32"
+    env["PATH"] = os.pathsep.join((str(system32), env.get("PATH", "")))
+    result = subprocess.run(command, cwd=ROOT, env=env, check=False)  # noqa: S603
     if result.returncode != 0:
         raise SystemExit("PyInstaller завершился с ошибкой")
 
@@ -275,12 +301,13 @@ def main(argv: list[str] | None = None) -> int:
 
     # Сама сборка называется ZapretXmel.exe — это имя видно в диспетчере задач.
     # В релиз она уходит под именем с системой и копией под прежним.
-    legacy = build()
+    webview_host = build_webview_host()
+    legacy = build(webview_host=webview_host)
     portable = DIST / f"{PORTABLE_NAME}.exe"
     shutil.copyfile(legacy, portable)
     built = [portable, legacy]
     if not portable_only:
-        built.append(build_installer(build(onedir=True).parent))
+        built.append(build_installer(build(onedir=True, webview_host=webview_host).parent))
 
     print()
     for path in built:
