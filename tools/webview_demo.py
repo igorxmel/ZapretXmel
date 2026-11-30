@@ -101,20 +101,23 @@ def host_status(port: int, ticket: str, event: str) -> bool:
 def install_return_bar(form, surface, on_return) -> None:
     """Нативная панель остаётся вне области, которую рисует оболочка."""
     import System.Windows.Forms as forms
-    from System.Drawing import Color, Size, SystemColors
+    from System.Drawing import Color, Pen, Region, Size, SystemColors
+    from System.Drawing.Drawing2D import GraphicsPath, LineCap, LineJoin, SmoothingMode
 
-    if forms.SystemInformation.HighContrast:
-        background, foreground = SystemColors.Window, SystemColors.WindowText
-        button_color, border = SystemColors.ButtonFace, SystemColors.WindowText
-        button_text = SystemColors.ButtonText
+    high_contrast = forms.SystemInformation.HighContrast
+    if high_contrast:
+        background, foreground = SystemColors.Window, SystemColors.ButtonText
+        fill = SystemColors.ButtonFace
     elif form.is_dark_theme():
-        background, foreground = Color.FromArgb(23, 28, 36), Color.FromArgb(235, 240, 245)
-        button_color, border = Color.FromArgb(35, 43, 54), Color.FromArgb(83, 100, 119)
-        button_text = foreground
+        background, foreground = Color.FromArgb(20, 27, 36), Color.FromArgb(235, 240, 245)
+        fill, hover, pressed = (Color.FromArgb(*rgb) for rgb in (
+            (42, 53, 66), (55, 69, 85), (66, 82, 99),
+        ))
     else:
-        background, foreground = Color.FromArgb(245, 247, 250), Color.FromArgb(27, 37, 50)
-        button_color, border = Color.White, Color.FromArgb(138, 153, 171)
-        button_text = foreground
+        background, foreground = Color.FromArgb(247, 249, 252), Color.FromArgb(31, 42, 56)
+        fill, hover, pressed = (Color.FromArgb(*rgb) for rgb in (
+            (229, 235, 242), (216, 225, 235), (204, 216, 229),
+        ))
 
     scale = form.DeviceDpi / 96
 
@@ -126,20 +129,24 @@ def install_return_bar(form, surface, on_return) -> None:
     panel.Dock = forms.DockStyle.Top
     panel.WrapContents = False
     panel.BackColor = background
-    panel.ForeColor = foreground
 
     action = forms.Button()
     action.Name = "shell-return"
     action.AccessibleName = "Вернуться к стандартному интерфейсу"
     toggle = forms.Button()
     toggle.Name = "shell-return-toggle"
+
     for button in (action, toggle):
         button.UseVisualStyleBackColor = False
         button.FlatStyle = forms.FlatStyle.Flat
-        button.FlatAppearance.BorderColor = border
-        button.BackColor = button_color
-        button.ForeColor = button_text
-        button.Margin = forms.Padding(0, 0, pixels(4), 0)
+        button.FlatAppearance.BorderSize = int(high_contrast)
+        button.FlatAppearance.BorderColor = SystemColors.WindowText
+        if not high_contrast:
+            button.FlatAppearance.MouseOverBackColor = hover
+            button.FlatAppearance.MouseDownBackColor = pressed
+        button.BackColor = fill
+        button.ForeColor = foreground
+        button.Margin = forms.Padding(0, 0, pixels(5), 0)
         panel.Controls.Add(button)
 
     tips = forms.ToolTip()
@@ -147,20 +154,66 @@ def install_return_bar(form, surface, on_return) -> None:
     panel.Disposed += lambda *_: tips.Dispose()
     compact = False
 
+    def set_button_size(button, width, height):
+        button.Size = Size(width, height)
+        if high_contrast:
+            return
+        with GraphicsPath() as shape:
+            diameter = height - 1
+            shape.AddArc(0, 0, diameter, diameter, 90, 180)
+            shape.AddArc(width - height, 0, diameter, diameter, 270, 180)
+            shape.CloseFigure()
+            previous = button.Region
+            button.Region = Region(shape)
+            if previous is not None:
+                previous.Dispose()
+
+    def paint_icon(button, event):
+        graphics = event.Graphics
+        graphics.SmoothingMode = SmoothingMode.AntiAlias
+        is_return = button.Name == "shell-return"
+        x = button.Width // 2 if compact or not is_return else pixels(16)
+        y = button.Height // 2
+
+        def line(x1, y1, x2, y2):
+            graphics.DrawLine(pen, x + pixels(x1), y + pixels(y1), x + pixels(x2), y + pixels(y2))
+
+        with Pen(button.ForeColor, 1.5 * scale) as pen:
+            pen.StartCap = pen.EndCap = LineCap.Round
+            pen.LineJoin = LineJoin.Round
+            if is_return:
+                line(-5, -1, -1, -5)
+                line(-5, -1, -1, 3)
+                line(-5, -1, 3, -1)
+                line(3, -1, 5, 1)
+                line(5, 1, 5, 5)
+            else:
+                direction = 1 if compact else -1
+                line(-2 * direction, -4, 2 * direction, 0)
+                line(2 * direction, 0, -2 * direction, 4)
+
+    action.Paint += paint_icon
+    toggle.Paint += paint_icon
+
     def update():
         panel.SuspendLayout()
         try:
-            button_height = pixels(24 if compact else 28)
-            top = pixels(2 if compact else 4)
-            panel.Padding = forms.Padding(pixels(6), top, 0, 0)
+            button_height = pixels(26 if compact else 30)
+            top = pixels(3 if compact else 4)
+            panel.Padding = forms.Padding(pixels(8), top, 0, 0)
             panel.Height = button_height + 2 * top
-            action.Text = "↩" if compact else "↩  Стандартный вид"
-            action_width = pixels(30) if compact else action.GetPreferredSize(Size.Empty).Width
-            action.Size = Size(action_width, button_height)
-            toggle.Text = "›" if compact else "‹"
-            toggle.Size = Size(pixels(30), button_height)
+            action.Text = "" if compact else "Стандартный вид"
+            action_width = button_height
+            action.Padding = forms.Padding(0)
+            if not compact:
+                action.Padding = forms.Padding(pixels(23), 0, pixels(5), 0)
+                action_width = action.GetPreferredSize(Size.Empty).Width + pixels(8)
+            set_button_size(action, action_width, button_height)
+            set_button_size(toggle, button_height, button_height)
             toggle.AccessibleName = "Раскрыть панель" if compact else "Свернуть панель"
             tips.SetToolTip(toggle, toggle.AccessibleName)
+            action.Invalidate()
+            toggle.Invalidate()
         finally:
             panel.ResumeLayout()
 
