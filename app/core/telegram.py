@@ -378,7 +378,7 @@ def has_clients(port: int | None = None) -> bool:
     )
 
 
-def running_instances() -> list[int]:
+def running_instances(snapshot: list[tuple[int, str]] | None = None) -> list[int]:
     """Номера запущенных процессов прокси — по пути к нашему файлу.
 
     Спрашивать свой объект процесса недостаточно: tg-ws-proxy при запуске
@@ -390,13 +390,13 @@ def running_instances() -> list[int]:
     # Сначала по имени — это дёшево; путь спрашиваем только у совпавших.
     return [
         pid
-        for pid in processes.pids_named(EXECUTABLE)
+        for pid in processes.pids_named(EXECUTABLE, snapshot=snapshot)
         if (path := processes.executable(pid)) and Path(path) == ours
     ]
 
 
-def is_running_anywhere() -> bool:
-    return bool(running_instances())
+def is_running_anywhere(snapshot: list[tuple[int, str]] | None = None) -> bool:
+    return bool(running_instances(snapshot))
 
 
 def kill_running(timeout: float = 5.0) -> int:

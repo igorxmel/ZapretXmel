@@ -73,9 +73,10 @@ def is_present(root: Path | None = None) -> bool:
 
 def describe(root: Path | None = None) -> CoreInfo:
     root = root or paths.core_dir()
+    count = len(strategies.discover(root))
     return CoreInfo(
-        present=is_present(root),
+        present=bool(count) and (root / "bin" / "winws.exe").exists(),
         version=read_version(root),
-        strategy_count=len(strategies.discover(root)),
+        strategy_count=count,
         path=root,
     )

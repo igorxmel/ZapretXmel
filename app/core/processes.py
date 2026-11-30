@@ -90,10 +90,11 @@ def all_names() -> list[tuple[int, str]]:
     return snapshot
 
 
-def pids_named(*names: str) -> list[int]:
+def pids_named(*names: str, snapshot: list[tuple[int, str]] | None = None) -> list[int]:
     """Номера процессов с одним из имён (без учёта регистра)."""
     wanted = {name.lower() for name in names}
-    return [pid for pid, name in all_names() if name.lower() in wanted]
+    entries = all_names() if snapshot is None else snapshot
+    return [pid for pid, name in entries if name.lower() in wanted]
 
 
 def executable(pid: int) -> str:

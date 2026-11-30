@@ -8,10 +8,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import subprocess
 import winreg
+from ctypes import wintypes
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -96,12 +99,68 @@ def _run(args: list[str], timeout: int = 30) -> CommandResult:
     return CommandResult(completed.returncode, _decode(completed.stdout + completed.stderr))
 
 
-def query_state(name: str = SERVICE_NAME) -> State:
-    """Текущее состояние службы.
+class _ServiceStatus(ctypes.Structure):
+    _fields_ = [(name, wintypes.DWORD) for name in (  # noqa: RUF012
+        "service_type", "state", "controls", "win32_exit", "service_exit",
+        "checkpoint", "wait_hint",
+    )]
 
-    Названия состояний sc.exe печатает по-английски даже на локализованной
-    Windows, поэтому разбор по ключевым словам надёжен.
-    """
+
+_NATIVE_STATES: dict[int, State] = {
+    1: "stopped",
+    2: "start_pending",
+    3: "stop_pending",
+    4: "running",
+}
+_SC_MANAGER_CONNECT = 0x0001
+_SERVICE_QUERY_STATUS = 0x0004
+_ERROR_SERVICE_DOES_NOT_EXIST = 1060
+
+
+@lru_cache(maxsize=1)
+def _scm_api():
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    api.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    api.OpenSCManagerW.restype = wintypes.HANDLE
+    api.OpenServiceW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD]
+    api.OpenServiceW.restype = wintypes.HANDLE
+    api.QueryServiceStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ServiceStatus)]
+    api.QueryServiceStatus.restype = wintypes.BOOL
+    api.CloseServiceHandle.argtypes = [wintypes.HANDLE]
+    api.CloseServiceHandle.restype = wintypes.BOOL
+    return api
+
+
+def _query_native(name: str) -> State | None:
+    try:
+        api = _scm_api()
+    except (OSError, AttributeError):
+        return None
+    manager = api.OpenSCManagerW(None, None, _SC_MANAGER_CONNECT)
+    if not manager:
+        return None
+    try:
+        handle = api.OpenServiceW(manager, name, _SERVICE_QUERY_STATUS)
+        if not handle:
+            if ctypes.get_last_error() == _ERROR_SERVICE_DOES_NOT_EXIST:
+                return "not_installed"
+            return None
+        try:
+            status = _ServiceStatus()
+            if api.QueryServiceStatus(handle, ctypes.byref(status)):
+                return _NATIVE_STATES.get(status.state, "unknown")
+            return None
+        finally:
+            api.CloseServiceHandle(handle)
+    finally:
+        api.CloseServiceHandle(manager)
+
+
+def query_state(name: str = SERVICE_NAME) -> State:
+    """Читает состояние службы без запуска sc.exe на каждом опросе."""
+    state = _query_native(name)
+    if state is not None:
+        return state
     result = _run(["sc", "query", name])
     if not result.ok:
         return "not_installed"
@@ -138,7 +197,16 @@ def _write_strategy_marker(name: str) -> None:
 
 
 def installed_binpath() -> str:
-    """Командная строка, с которой зарегистрирована служба (для диагностики)."""
+    """Командная строка зарегистрированной службы."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SERVICE_KEY) as key:
+            value, kind = winreg.QueryValueEx(key, "ImagePath")
+        if isinstance(value, str) and value.strip():
+            if kind == winreg.REG_EXPAND_SZ:
+                value = winreg.ExpandEnvironmentStrings(value)
+            return value.strip()
+    except OSError:
+        pass
     result = _run(["sc", "qc", SERVICE_NAME, "8192"])
     if not result.ok:
         return ""

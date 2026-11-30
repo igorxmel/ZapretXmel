@@ -107,11 +107,15 @@ def _is_ours(executable: Path) -> bool:
         return str(executable).lower() == str(paths.winws_exe()).lower()
 
 
-def detect() -> ForeignInstall | None:
-    """Ищет установку zapret за пределами нашей папки."""
+def detect(
+    *, service_present: bool | None = None, winws_pids: list[int] | None = None,
+) -> ForeignInstall | None:
+    """Ищет чужую установку, переиспользуя результаты текущего опроса."""
     foreign: dict[Path, dict[str, bool]] = {}
 
-    if service.is_installed():
+    if service_present is None:
+        service_present = service.is_installed()
+    if service_present:
         executable = executable_from_binpath(service.installed_binpath())
         if executable is not None and not _is_ours(executable):
             foreign.setdefault(executable, {})["by_service"] = True
@@ -120,7 +124,9 @@ def detect() -> ForeignInstall | None:
     # строки, а их psutil добывает чтением чужой памяти. Для опроса раз в
     # несколько секунд это дорого, и нам здесь достаточно пути к файлу —
     # причём только у процессов с нужным именем.
-    for pid in processes.pids_named(winws.PROCESS_NAME):
+    if winws_pids is None:
+        winws_pids = processes.pids_named(winws.PROCESS_NAME)
+    for pid in winws_pids:
         path = processes.executable(pid)
         if not path:
             continue

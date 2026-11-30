@@ -18,6 +18,7 @@ from app.core import (
     coverage,
     foreign,
     netspeed,
+    processes,
     repair,
     service,
     stability,
@@ -383,25 +384,28 @@ class Controller(QObject):
     def _gather(self) -> Status:
         """Собирает состояние системы.
 
-        Ходит в `sc`, перебирает процессы и читает файлы ядра, поэтому
-        вызывается только из фонового потока — из потока интерфейса это
-        подвешивало окно на несколько сотен миллисекунд каждый опрос.
+        Запрашивает состояние служб и процессов, читает файлы ядра.
+        Фоновый поток держит эти операции вне цикла интерфейса.
         """
         info = coreinfo.describe()
         service_state = service.query_state()
-        running = winws.count_instances()
+        service_present = service_state != "not_installed"
+        snapshot = processes.all_names()
+        winws_pids = processes.pids_named(winws.PROCESS_NAME, snapshot=snapshot)
+        running = len(winws_pids)
 
         # Чужую установку ищем только когда есть по чему искать: без службы и
         # без запущенных winws следов всё равно нет, а опрос идёт каждые
         # несколько секунд.
         stranger = (
-            foreign.detect() if service_state != "not_installed" or running else None
+            foreign.detect(service_present=service_present, winws_pids=winws_pids)
+            if service_present or running else None
         )
 
         own_process_alive = self._process is not None and self._process.is_alive()
         # Спрашиваем один раз: соединения прокси перебираются тем же
         # способом, и делать это дважды за опрос незачем.
-        proxy_running = telegram.is_running_anywhere()
+        proxy_running = telegram.is_running_anywhere(snapshot)
 
         network_quality = self._network_quality
         network_label = netspeed.label(network_quality)
