@@ -28,16 +28,17 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from app.core import community_ui, paths, ui_packages
+from app.core import community_ui, ui_packages
 from app.ui import dialogs, motion, polish
 from app.ui.frameless import TitleBar
 from app.ui.theme.tokens import BRAND, COLORS, SPACE
 from app.ui.web_demo import start_demo
-from app.ui.widgets import SectionTitle
+from app.ui.widgets import TabStrip
 
 log = logging.getLogger(__name__)
 
@@ -50,12 +51,13 @@ def picker_for(window) -> ShellPicker:
 
 
 class ShellCatalogButton(QPushButton):
-    """Обводка при открытии раздела и плавное движение звёздочек."""
+    """Обводка и плавное движение звёздочек при наведении."""
 
     def __init__(self):
         super().__init__("Оболочки сообщества…")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._progress = 1.0
+        self._hovered = False
+        self._progress = 0.0
         self._reveal = QVariantAnimation(self)
         self._reveal.setStartValue(0.0)
         self._reveal.setEndValue(1.0)
@@ -80,27 +82,31 @@ class ShellCatalogButton(QPushButton):
         self.update(max(0, self.width() - 42), 0, 42, self.height())
 
     def sync_motion(self) -> None:
-        if self.isVisible() and motion.enabled():
+        if self._hovered and motion.enabled():
             if self._float.state() != QAbstractAnimation.State.Running:
                 self._float.start()
-        else:
-            self._float.stop()
-            self._animate_stars(0.0)
-            self._reveal.stop()
-            self._animate(1.0)
-
-    def showEvent(self, event):  # noqa: N802
-        super().showEvent(event)
+            return
+        self._float.stop()
+        self._animate_stars(0.0)
         self._reveal.stop()
-        self._animate(1.0)
+        self._animate(float(self._hovered))
+
+    def enterEvent(self, event):  # noqa: N802
+        super().enterEvent(event)
+        self._hovered = True
         self.sync_motion()
-        if motion.enabled() and polish.fades_enabled():
+        if motion.enabled():
             self._animate(0.0)
             self._reveal.start()
 
+    def leaveEvent(self, event):  # noqa: N802
+        self._hovered = False
+        self.sync_motion()
+        super().leaveEvent(event)
+
     def hideEvent(self, event):  # noqa: N802
-        self._float.stop()
-        self._reveal.stop()
+        self._hovered = False
+        self.sync_motion()
         super().hideEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
@@ -159,6 +165,7 @@ class ShellPicker(QDialog):
         super().__init__(window)
         self._window = window
         self._busy = False
+        self._catalog: tuple[str, ...] | None = None
         self._completed.connect(self._finished)
         self.setWindowTitle("Оболочки сообщества")
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
@@ -183,9 +190,12 @@ class ShellPicker(QDialog):
         shell.addWidget(content, 1)
 
         heading = QHBoxLayout()
-        heading.addWidget(SectionTitle("Мои оболочки"), 1)
-        self._refresh = QPushButton("+ Из каталога")
-        self._refresh.setToolTip("Найти оболочку в одобренном каталоге GitHub")
+        self._tabs = TabStrip([("library", "Мои оболочки"), ("catalog", "Каталог")])
+        self._tabs.changed.connect(self._switch_tab)
+        heading.addWidget(self._tabs, 1)
+        self._refresh = QPushButton("Обновить")
+        self._refresh.setFixedHeight(self._tabs.buttons["catalog"].sizeHint().height())
+        self._refresh.setToolTip("Загрузить одобренный каталог GitHub")
         self._refresh.clicked.connect(self._fetch_catalog)
         heading.addWidget(self._refresh)
         body.addLayout(heading)
@@ -194,8 +204,15 @@ class ShellPicker(QDialog):
         self._choices.setObjectName("ShellList")
         self._choices.setAccessibleName("Мои оболочки")
         self._choices.currentItemChanged.connect(self._update_actions)
-        self._choices.itemDoubleClicked.connect(self._open_selected)
-        body.addWidget(self._choices, 1)
+        self._choices.itemDoubleClicked.connect(self._activate_selected)
+        self._empty_catalog = QLabel()
+        self._empty_catalog.setObjectName("ShellEmptyCatalog")
+        self._empty_catalog.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_catalog.setWordWrap(True)
+        self._list_pages = QStackedWidget()
+        self._list_pages.addWidget(self._choices)
+        self._list_pages.addWidget(self._empty_catalog)
+        body.addWidget(self._list_pages, 1)
 
         self._status = QLabel()
         self._status.setObjectName("Muted")
@@ -212,20 +229,34 @@ class ShellPicker(QDialog):
         self._open.setObjectName("Primary")
         self._open.clicked.connect(self._open_selected)
         actions.addWidget(self._open)
+        self._add = QPushButton("Добавить")
+        self._add.setObjectName("Primary")
+        self._add.clicked.connect(self._add_selected)
+        actions.addWidget(self._add)
         body.addLayout(actions)
-        self._reload(window.settings.desktop_shell)
-        self._status.setText("Выбранная оболочка заменяет главное окно программы.")
+        self._switch_tab("library")
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         if not self._busy:
-            self._reload(self._window.settings.desktop_shell)
+            self._tabs.select("library")
         if not event.spontaneous():
             polish.fade_window(self)
 
-    @staticmethod
-    def _name(name: str) -> str:
-        return "Пульт" if name == "console" else name
+    def _switch_tab(self, tab: str) -> None:
+        catalog = tab == "catalog"
+        self._choices.setAccessibleName("Каталог оболочек" if catalog else "Мои оболочки")
+        self._refresh.setVisible(catalog)
+        self._add.setVisible(catalog)
+        self._remove.setVisible(not catalog)
+        self._open.setVisible(not catalog)
+        self._reload("" if catalog else self._window.settings.desktop_shell)
+        if not catalog:
+            self._status.setText("Выбранная оболочка заменяет главное окно программы.")
+        elif self._catalog is None:
+            self._fetch_catalog()
+        else:
+            self._catalog_status()
 
     def _current(self) -> str:
         item = self._choices.currentItem()
@@ -236,10 +267,15 @@ class ShellPicker(QDialog):
 
     def _reload(self, selected: str) -> None:
         saved = self._window.settings.desktop_shell
-        entries = [("", "Стандартный интерфейс", "Основное окно ZapretXmel"),
-                   ("builtin", "Пульт", "Встроенная оболочка")]
-        entries.extend((f"github:{name}", self._name(name), "Из каталога GitHub")
-                       for name in self._library())
+        catalog = self._tabs.current() == "catalog"
+        if catalog:
+            names = [name for name in self._catalog or () if name not in self._library()]
+            entries = [(f"github:{name}", name, "Из каталога GitHub") for name in names]
+        else:
+            entries = [("", "Стандартный интерфейс", "Основное окно ZapretXmel")]
+            entries.extend(
+                (f"github:{name}", name, "Из каталога GitHub") for name in self._library()
+            )
         self._choices.clear()
         selection = 0
         for index, (choice, title, source) in enumerate(entries):
@@ -260,7 +296,7 @@ class ShellPicker(QDialog):
             subtitle.setObjectName("Muted")
             labels.addWidget(subtitle)
             layout.addLayout(labels, 1)
-            if choice == saved:
+            if not catalog and choice == saved:
                 current = QLabel("Основная")
                 current.setStyleSheet(f"color: {COLORS['success']};")
                 layout.addWidget(current)
@@ -268,6 +304,7 @@ class ShellPicker(QDialog):
             if choice == selected:
                 selection = index
         self._choices.setCurrentRow(selection)
+        self._list_pages.setCurrentWidget(self._choices if entries else self._empty_catalog)
         self._update_actions()
 
     def _update_actions(self) -> None:
@@ -278,8 +315,10 @@ class ShellPicker(QDialog):
         )
         self._remove.setEnabled(not self._busy and choice.startswith("github:"))
         self._refresh.setEnabled(not self._busy)
+        self._add.setEnabled(not self._busy and choice.startswith("github:"))
+        self._tabs.setEnabled(not self._busy)
 
-    def _save_library(self, names: list[str], selected: str, *, reset: bool = False) -> bool:
+    def _save_library(self, names: list[str], *, reset: bool = False) -> bool:
         settings = self._window.settings
         old_names, old_shell = settings.community_shells, settings.desktop_shell
         settings.community_shells = names
@@ -292,7 +331,6 @@ class ShellPicker(QDialog):
             self._status.setText("Не удалось сохранить список оболочек.")
             log.warning("Не удалось сохранить список оболочек", exc_info=True)
             return False
-        self._reload(selected)
         return True
 
     def _remove_selected(self) -> None:
@@ -301,22 +339,20 @@ class ShellPicker(QDialog):
             return
         name = choice[7:]
         active = choice == self._window.settings.desktop_shell
-        if active and not dialogs.confirm(
-            self, "Оболочки сообщества", "Убрать выбранную оболочку?",
-            "Для следующего запуска будет выбран стандартный интерфейс.",
-            action="Убрать",
-        ):
-            return
         names = [entry for entry in self._library() if entry != name]
-        if self._save_library(names, "", reset=active):
-            self._status.setText("Оболочка убрана из списка.")
+        if self._save_library(names, reset=active):
+            self._reload(self._window.settings.desktop_shell)
+            self._status.setText(
+                "Оболочка убрана. Для запуска выбран стандартный интерфейс."
+                if active else "Оболочка убрана из списка."
+            )
 
     def _run(self, function, on_done, *args, automatic: bool = False) -> None:
         if self._busy:
             return
         self._busy = True
         self._update_actions()
-        self._status.setText("Загрузка с GitHub…")
+        self._message("Загрузка с GitHub…")
 
         finished = partial(self._report_result, on_done, automatic)
 
@@ -338,7 +374,7 @@ class ShellPicker(QDialog):
 
     def _report_result(self, on_done, automatic: bool, result, error: str) -> None:
         if error:
-            self._status.setText(error)
+            self._message(error)
             if automatic:
                 log.warning("Сохранённая оболочка недоступна: %s", error)
                 self._window.finish_saved_shell_start(False)
@@ -349,30 +385,41 @@ class ShellPicker(QDialog):
         self._run(community_ui.catalog, self._show_catalog)
 
     def _show_catalog(self, entries: dict[str, str]) -> None:
-        if not self.isVisible():
+        self._catalog = tuple(sorted(entries))
+        if self._tabs.current() == "catalog":
+            self._reload(self._current())
+            self._catalog_status()
+
+    def _message(self, text: str) -> None:
+        empty = self._list_pages.currentWidget() is self._empty_catalog
+        self._status.setText("" if empty else text)
+        if empty:
+            self._empty_catalog.setText(text)
+
+    def _catalog_status(self) -> None:
+        if not self._catalog:
+            text = "В каталоге пока нет пользовательских оболочек."
+        elif not self._choices.count():
+            text = "Все оболочки из каталога уже добавлены."
+        else:
+            text = "Выберите оболочку, чтобы добавить её в свой список."
+        self._message(text)
+
+    def _add_selected(self) -> None:
+        choice = self._current()
+        name = choice[7:]
+        if self._busy or name not in (self._catalog or ()) or name in self._library():
             return
-        available = sorted(set(entries).difference(self._library()))
-        if not available:
-            self._status.setText("Новых оболочек в каталоге нет.")
-            return
-        self._status.setText("")
-        chooser = dialogs.Dialog(self, "Каталог оболочек", "Выберите оболочку для добавления")
-        packages = QListWidget()
-        packages.setObjectName("CatalogList")
-        packages.setAccessibleName("Доступные оболочки")
-        packages.setMaximumHeight(220)
-        for name in available:
-            item = QListWidgetItem(self._name(name))
-            item.setData(Qt.ItemDataRole.UserRole, name)
-            packages.addItem(item)
-        packages.setCurrentRow(0)
-        chooser.insert_widget(packages)
-        chooser.add_action("Отмена")
-        chooser.add_action("Добавить", primary=True)
-        if chooser.ask() == "Добавить":
-            name = packages.currentItem().data(Qt.ItemDataRole.UserRole)
-            if self._save_library([*self._library(), name], f"github:{name}"):
-                self._status.setText("Оболочка добавлена. Нажмите «Применить», чтобы открыть её.")
+        if self._save_library([*self._library(), name]):
+            self._tabs.select("library")
+            self._choices.setCurrentRow(self._choices.count() - 1)
+            self._status.setText("Оболочка добавлена. Нажмите «Применить», чтобы открыть её.")
+
+    def _activate_selected(self) -> None:
+        if self._tabs.current() == "catalog":
+            self._add_selected()
+        else:
+            self._open_selected()
 
     def _open_selected(self) -> None:
         if self._busy or not self._open.isEnabled():
@@ -391,20 +438,12 @@ class ShellPicker(QDialog):
 
     def _open_choice(self, choice: str, *, automatic: bool) -> None:
         launch = partial(self._launch, choice, automatic)
-        if choice == "builtin":
-            try:
-                package = ui_packages.load_desktop_package(
-                    paths.assets_dir() / "web-ui-demo", "console"
-                )
-            except ui_packages.PackageError as error:
-                self._report_result(launch, automatic, None, str(error))
-            else:
-                launch(package)
-        else:
-            self._run(community_ui.load, launch, choice[7:], automatic=automatic)
+        self._run(community_ui.load, launch, choice[7:], automatic=automatic)
 
     def _launch(self, choice: str, automatic: bool, package: ui_packages.UiPackage) -> None:
         settings = self._window.settings
+        if not automatic and not self.isVisible():
+            return
         if automatic and (
             settings.desktop_shell != choice or not self._window.saved_shell_starting
         ):

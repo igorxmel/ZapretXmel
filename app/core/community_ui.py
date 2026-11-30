@@ -32,15 +32,12 @@ def _download(path: str, limit: int) -> bytes:
 def catalog() -> dict[str, str]:
     data = _download("catalog.json", 64 * 1024)
     ui_packages.verify(data, CATALOG_SHA256, "catalog.json")
-    return ui_packages.parse_catalog(data)
+    entries = ui_packages.parse_catalog(data)
+    entries.pop(ui_packages.DEMO_PACKAGE_ID, None)
+    return entries
 
 
 def load(name: str) -> ui_packages.UiPackage:
-    # У первого официального «Пульта» манифест выпущен до деклараций.
-    existing_missing = None
-    if REVISION == "8415ec9b1a173b35def7074c2cf00e9faff84b71" and name == "console":
-        existing_missing = (ui_packages.FEATURE_LABELS["preferences"],)
     return ui_packages.read_package(
         catalog(), name, lambda file, limit: _download(f"{name}/{file}", limit),
-        existing_missing=existing_missing,
     )

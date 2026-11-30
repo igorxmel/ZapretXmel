@@ -46,7 +46,7 @@ class Settings:
     start_proxy_on_launch: bool = False
     autostart_with_windows: bool = False
     start_minimized: bool = False
-    # Пусто — стандартное окно, builtin — встроенный Пульт, github:<id> — каталог.
+    # Пусто — стандартное окно, github:<id> — пользовательская оболочка.
     desktop_shell: str = ""
     community_shells: list[str] = field(default_factory=list)
     # Мини-окно: только главные кнопки, выбор стратегии и проверка.
@@ -140,18 +140,20 @@ class Settings:
             else:
                 data["card_style"] = "gradient"
         shell = data.get("desktop_shell", "")
-        if not isinstance(shell, str) or (
-            shell not in ("", "builtin")
-            and not (shell.startswith("github:") and ui_packages.PACKAGE_ID.fullmatch(shell[7:]))
+        if not (
+            isinstance(shell, str) and shell.startswith("github:")
+            and shell[7:] != ui_packages.DEMO_PACKAGE_ID
+            and ui_packages.PACKAGE_ID.fullmatch(shell[7:])
         ):
             data.pop("desktop_shell", None)
         raw_library = data.get("community_shells")
-        library = [name for name in raw_library
-                   if isinstance(name, str) and ui_packages.PACKAGE_ID.fullmatch(name)
-                   ] if isinstance(raw_library, list) else []
-        # До появления списка старые настройки помнили лишь основную оболочку.
+        library = [
+            name for name in raw_library
+            if isinstance(name, str) and name != ui_packages.DEMO_PACKAGE_ID
+            and ui_packages.PACKAGE_ID.fullmatch(name)
+        ] if isinstance(raw_library, list) else []
         saved = data.get("desktop_shell", "")
-        if saved.startswith("github:"):
+        if saved:
             library.append(saved[7:])
         data["community_shells"] = list(dict.fromkeys(library))
         ai_raw = data.pop("ai", {})

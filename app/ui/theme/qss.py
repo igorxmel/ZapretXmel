@@ -400,6 +400,13 @@ def build_stylesheet() -> str:
     QListWidget#ShellList {{
         background: {c["surface"]};
     }}
+    QLabel#ShellEmptyCatalog {{
+        background: {c["surface"]};
+        color: {c["text_dim"]};
+        border: 1px solid {c["border"]};
+        border-radius: {r["md"]}px;
+        padding: {s["lg"]}px;
+    }}
     QWidget#ShellRow, QWidget#ShellRow QLabel {{ background: transparent; }}
     QListWidget#ShellList::item {{
         border-left: 2px solid transparent;

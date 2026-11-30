@@ -7,6 +7,7 @@ from shutil import copytree
 
 import pytest
 
+from app.core import community_ui
 from app.core.config import Settings
 from app.core.ui_packages import PackageError, load_catalog, load_desktop_package, load_package
 
@@ -22,16 +23,36 @@ def test_demo_is_registered_and_can_be_served():
 
 
 def test_saved_shell_is_kept_when_migrating_to_the_library():
-    settings = Settings.from_dict({"desktop_shell": "github:console"})
-    assert settings.community_shells == ["console"]
+    settings = Settings.from_dict({"desktop_shell": "github:paper"})
+    assert settings.community_shells == ["paper"]
 
 
 def test_shell_library_filters_bad_and_repeated_ids():
     settings = Settings.from_dict({
-        "desktop_shell": "github:console",
+        "desktop_shell": "github:linen",
         "community_shells": ["paper", "../outside", "paper", None, "console"],
     })
-    assert settings.community_shells == ["paper", "console"]
+    assert settings.community_shells == ["paper", "linen"]
+
+
+@pytest.mark.parametrize("choice", ["builtin", "github:console"])
+def test_saved_demo_falls_back_to_standard(choice):
+    settings = Settings.from_dict({
+        "desktop_shell": choice,
+        "community_shells": ["console", "paper"],
+    })
+    assert settings.desktop_shell == ""
+    assert settings.community_shells == ["paper"]
+
+
+def test_community_catalog_filters_demo(monkeypatch):
+    entries = {"console": "a" * 64, "paper": "b" * 64}
+    raw = json.dumps({"schema": 1, "packages": entries}).encode()
+    monkeypatch.setattr(community_ui, "_download", lambda path, limit: raw)
+    monkeypatch.setattr(community_ui, "CATALOG_SHA256", hashlib.sha256(raw).hexdigest())
+    assert community_ui.catalog() == {"paper": "b" * 64}
+    with pytest.raises(PackageError, match="отсутствует в каталоге"):
+        community_ui.load("console")
 
 
 def test_unlisted_package_is_rejected():

@@ -25,6 +25,7 @@ FEATURE_LABELS = {
     "proxy": "Управление Telegram-прокси",
 }
 MAX_BYTES = 2 * 1024 * 1024
+DEMO_PACKAGE_ID = "console"
 PACKAGE_ID = re.compile(r"[a-z][a-z0-9-]{0,47}")
 FILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\.[a-z]{2,5}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -135,7 +136,6 @@ def load_desktop_package(root: Path, name: str) -> UiPackage:
 
 def read_package(
     entries: dict[str, str], name: str, read: Callable[[str, int], bytes],
-    *, existing_missing: tuple[str, ...] | None = None,
 ) -> UiPackage:
     if name not in entries:
         raise PackageError(f"Оболочка «{name}» отсутствует в каталоге.")
@@ -150,7 +150,7 @@ def read_package(
         value = manifest.get(field)
         if not isinstance(value, str) or not 0 < len(value.strip()) <= 80:
             raise PackageError(f"Укажите поле {field} в манифесте.")
-    missing = _missing_features(manifest) if existing_missing is None else existing_missing
+    missing = _missing_features(manifest)
     files = manifest.get("files")
     if not isinstance(files, dict) or "index.html" not in files or len(files) > 40:
         raise PackageError("Пакет должен содержать index.html и не более 40 файлов.")
