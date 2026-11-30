@@ -213,10 +213,12 @@ def install_return_bar(form, surface, on_return) -> None:
         x = button.Width // 2 if compact or not is_return else pixels(17)
         y = button.Height // 2
 
-        def point(dx, dy):
-            return PointF(x + dx * scale, y + dy * scale)
+        icon_scale = 0.82 * scale
 
-        with GraphicsPath() as icon, Pen(button.ForeColor, 2 * scale) as pen:
+        def point(dx, dy):
+            return PointF(x + dx * icon_scale, y + dy * icon_scale)
+
+        with GraphicsPath() as icon, Pen(button.ForeColor, 1.5 * scale) as pen:
             pen.StartCap = pen.EndCap = LineCap.Round
             pen.LineJoin = LineJoin.Round
             if is_return:
