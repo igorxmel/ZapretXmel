@@ -1,3 +1,3 @@
 """ZapretXmel — графическая надстройка над сборкой zapret от Flowseal."""
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
