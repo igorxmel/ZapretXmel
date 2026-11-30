@@ -7,6 +7,7 @@ from shutil import copytree
 
 import pytest
 
+from app.core.config import Settings
 from app.core.ui_packages import PackageError, load_catalog, load_desktop_package, load_package
 
 CATALOG = Path(__file__).resolve().parents[1] / "assets/web-ui-demo"
@@ -18,6 +19,19 @@ def test_demo_is_registered_and_can_be_served():
     assert routes["/"] == routes["/index.html"]
     assert routes["/app.js"][0] == "text/javascript"
     assert load_desktop_package(CATALOG, "console").missing == ()
+
+
+def test_saved_shell_is_kept_when_migrating_to_the_library():
+    settings = Settings.from_dict({"desktop_shell": "github:console"})
+    assert settings.community_shells == ["console"]
+
+
+def test_shell_library_filters_bad_and_repeated_ids():
+    settings = Settings.from_dict({
+        "desktop_shell": "github:console",
+        "community_shells": ["paper", "../outside", "paper", None, "console"],
+    })
+    assert settings.community_shells == ["paper", "console"]
 
 
 def test_unlisted_package_is_rejected():

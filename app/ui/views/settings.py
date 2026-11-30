@@ -234,6 +234,8 @@ class SettingsView(QWidget):
         return card
 
     def _build_look_card(self) -> Card:
+        from app.ui.shell_picker import ShellCatalogButton
+
         card = Card("Внешний вид")
         body = card.body()
 
@@ -244,9 +246,9 @@ class SettingsView(QWidget):
         self._theme.currentTextChanged.connect(self._change_theme)
         body.addWidget(self._theme)
 
-        shells = QPushButton("Оболочки сообщества…")
-        shells.clicked.connect(self._show_shell_picker)
-        body.addWidget(shells)
+        self._shells = ShellCatalogButton()
+        self._shells.clicked.connect(self._show_shell_picker)
+        body.addWidget(self._shells)
 
         body.addWidget(QLabel("Значок в трее"))
         self._tray_style = QComboBox()
@@ -1062,6 +1064,7 @@ class SettingsView(QWidget):
         # Срабатывает сразу: длительность спрашивается в момент запуска
         # анимации, а не при создании виджета.
         motion.set_enabled(settings.animations)
+        self._shells.sync_motion()
         settings.watch_enabled = self._watch.isChecked()
         settings.watch_interval_minutes = self._watch_interval.value()
         settings.watch_autoswitch = self._watch_autoswitch.isChecked()

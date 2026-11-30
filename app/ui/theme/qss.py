@@ -397,6 +397,18 @@ def build_stylesheet() -> str:
     /* Каталог — названия для людей, а не строки файла: обычный шрифт и воздух. */
     QListWidget#CatalogList {{ font-family: {FONTS["ui"]}; font-size: {FONT_SIZE["body"]}px; }}
     QListWidget#CatalogList::item {{ padding: {s["sm"]}px {s["md"]}px; }}
+    QListWidget#ShellList {{
+        background: {c["surface"]};
+    }}
+    QWidget#ShellRow, QWidget#ShellRow QLabel {{ background: transparent; }}
+    QListWidget#ShellList::item {{
+        border-left: 2px solid transparent;
+    }}
+    QListWidget#ShellList::item:selected,
+    QListWidget#ShellList::item:selected:!active {{
+        background: {c["surface_hover"]};
+        border-left: 2px solid {BRAND["orange"]};
+    }}
     /* Программы и профили: названия для людей, со значками. */
     QListWidget#ProgramList {{ font-family: {FONTS["ui"]}; font-size: {FONT_SIZE["body"]}px; }}
     QListWidget#ProgramList::item {{ padding: {s["sm"]}px {s["sm"]}px; }}

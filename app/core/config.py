@@ -48,6 +48,7 @@ class Settings:
     start_minimized: bool = False
     # Пусто — стандартное окно, builtin — встроенный Пульт, github:<id> — каталог.
     desktop_shell: str = ""
+    community_shells: list[str] = field(default_factory=list)
     # Мини-окно: только главные кнопки, выбор стратегии и проверка.
     compact_mode: bool = False
     minimize_to_tray: bool = True
@@ -144,6 +145,15 @@ class Settings:
             and not (shell.startswith("github:") and ui_packages.PACKAGE_ID.fullmatch(shell[7:]))
         ):
             data.pop("desktop_shell", None)
+        raw_library = data.get("community_shells")
+        library = [name for name in raw_library
+                   if isinstance(name, str) and ui_packages.PACKAGE_ID.fullmatch(name)
+                   ] if isinstance(raw_library, list) else []
+        # До появления списка старые настройки помнили лишь основную оболочку.
+        saved = data.get("desktop_shell", "")
+        if saved.startswith("github:"):
+            library.append(saved[7:])
+        data["community_shells"] = list(dict.fromkeys(library))
         ai_raw = data.pop("ai", {})
         settings = cls(**data)
         if isinstance(ai_raw, dict):
