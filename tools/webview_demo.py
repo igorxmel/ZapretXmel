@@ -101,7 +101,7 @@ def host_status(port: int, ticket: str, event: str) -> bool:
 def install_return_bar(form, surface, on_return) -> None:
     """Нативная панель остаётся вне области, которую рисует оболочка."""
     import System.Windows.Forms as forms
-    from System.Drawing import Color, Pen, Region, Size, SystemColors
+    from System.Drawing import Color, Pen, Point, Region, Size, SystemColors
     from System.Drawing.Drawing2D import GraphicsPath, LineCap, LineJoin, SmoothingMode
 
     high_contrast = forms.SystemInformation.HighContrast
@@ -119,6 +119,7 @@ def install_return_bar(form, surface, on_return) -> None:
             (229, 235, 242), (216, 225, 235), (204, 216, 229),
         ))
 
+    accent = Color.FromArgb(245, 160, 0)  # Фирменный оранжевый из темы ZapretXmel.
     scale = form.DeviceDpi / 96
 
     def pixels(value):
@@ -135,8 +136,12 @@ def install_return_bar(form, surface, on_return) -> None:
     action.AccessibleName = "Вернуться к стандартному интерфейсу"
     toggle = forms.Button()
     toggle.Name = "shell-return-toggle"
+    options = forms.Button()
+    options.Name = "shell-return-options"
+    options.AccessibleName = "Настройки панели возврата"
+    options.Text = "⋯"
 
-    for button in (action, toggle):
+    for button in (action, toggle, options):
         button.UseVisualStyleBackColor = False
         button.FlatStyle = forms.FlatStyle.Flat
         button.FlatAppearance.BorderSize = int(high_contrast)
@@ -151,18 +156,28 @@ def install_return_bar(form, surface, on_return) -> None:
 
     tips = forms.ToolTip()
     tips.SetToolTip(action, action.AccessibleName)
+    tips.SetToolTip(options, options.AccessibleName)
+    menu = forms.ContextMenuStrip()
+    hide_action = forms.ToolStripMenuItem("Скрыть до закрытия окна…")
+    menu.Items.Add(hide_action)
+    for control in (action, toggle, options, panel):
+        control.ContextMenuStrip = menu
     panel.Disposed += lambda *_: tips.Dispose()
+    panel.Disposed += lambda *_: menu.Dispose()
     compact = False
+
+    def pill_shape(shape, width, height, inset=0):
+        diameter = height - 1 - 2 * inset
+        shape.AddArc(inset, inset, diameter, diameter, 90, 180)
+        shape.AddArc(width - height + inset, inset, diameter, diameter, 270, 180)
+        shape.CloseFigure()
 
     def set_button_size(button, width, height):
         button.Size = Size(width, height)
         if high_contrast:
             return
         with GraphicsPath() as shape:
-            diameter = height - 1
-            shape.AddArc(0, 0, diameter, diameter, 90, 180)
-            shape.AddArc(width - height, 0, diameter, diameter, 270, 180)
-            shape.CloseFigure()
+            pill_shape(shape, width, height)
             previous = button.Region
             button.Region = Region(shape)
             if previous is not None:
@@ -172,6 +187,10 @@ def install_return_bar(form, surface, on_return) -> None:
         graphics = event.Graphics
         graphics.SmoothingMode = SmoothingMode.AntiAlias
         is_return = button.Name == "shell-return"
+        if is_return and not high_contrast:
+            with GraphicsPath() as outline, Pen(accent, max(1, scale)) as border:
+                pill_shape(outline, button.Width, button.Height, max(1, pixels(1)))
+                graphics.DrawPath(border, outline)
         x = button.Width // 2 if compact or not is_return else pixels(16)
         y = button.Height // 2
 
@@ -210,6 +229,8 @@ def install_return_bar(form, surface, on_return) -> None:
                 action_width = action.GetPreferredSize(Size.Empty).Width + pixels(8)
             set_button_size(action, action_width, button_height)
             set_button_size(toggle, button_height, button_height)
+            set_button_size(options, button_height, button_height)
+            options.Visible = not compact
             toggle.AccessibleName = "Раскрыть панель" if compact else "Свернуть панель"
             tips.SetToolTip(toggle, toggle.AccessibleName)
             action.Invalidate()
@@ -221,6 +242,22 @@ def install_return_bar(form, surface, on_return) -> None:
         nonlocal compact
         compact = not compact
         update()
+
+    def confirm_hide(*_):
+        answer = forms.MessageBox.Show(
+            form,
+            "Панель скроется до закрытия этого окна.\n\n"
+            "Чтобы вернуться к стандартному виду, нажмите правой кнопкой на значок "
+            "ZapretXmel в трее рядом с часами и выберите "
+            "«Вернуться к стандартному интерфейсу».",
+            "Скрыть панель возврата?",
+            forms.MessageBoxButtons.YesNo,
+            forms.MessageBoxIcon.Information,
+            forms.MessageBoxDefaultButton.Button2,
+        )
+        if answer == forms.DialogResult.Yes:
+            panel.Hide()
+            surface.Focus()
 
     return_lock = Lock()
 
@@ -236,6 +273,8 @@ def install_return_bar(form, surface, on_return) -> None:
 
     toggle.Click += flip
     action.Click += request_return
+    options.Click += lambda *_: menu.Show(options, Point(0, options.Height))
+    hide_action.Click += confirm_hide
     update()
     form.Controls.Add(panel)
     surface.BringToFront()
