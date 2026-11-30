@@ -101,25 +101,40 @@ def host_status(port: int, ticket: str, event: str) -> bool:
 def install_return_bar(form, surface, on_return) -> None:
     """Нативная панель остаётся вне области, которую рисует оболочка."""
     import System.Windows.Forms as forms
-    from System.Drawing import Color, Pen, Point, Region, Size, SystemColors
+    from System.Drawing import (
+        Color,
+        ColorTranslator,
+        Font,
+        FontStyle,
+        GraphicsUnit,
+        Pen,
+        Point,
+        Region,
+        Size,
+        SystemColors,
+    )
     from System.Drawing.Drawing2D import GraphicsPath, LineCap, LineJoin, SmoothingMode
 
     high_contrast = forms.SystemInformation.HighContrast
+    dark = form.is_dark_theme()
+    # Хост работает без Qt. Цвета из палитры основного окна задаём в терминах WinForms.
+    dark_colors = (
+        "#0b0b0c", "#141416", "#1b1b1e", "#202024", "#282830",
+        "#3a3a44", "#f2f2f3", "#9f9fa6", "#0e0e10",
+    )
+    light_colors = (
+        "#e8eaee", "#ffffff", "#f0f1f5", "#ffffff", "#d2d6de",
+        "#a8adb8", "#16161a", "#55555f", "#dfe2e8",
+    )
+    background, fill, hover, raised, edge, frame, foreground, detail, header = map(
+        ColorTranslator.FromHtml, dark_colors if dark else light_colors,
+    )
     if high_contrast:
-        background, foreground = SystemColors.Window, SystemColors.ButtonText
-        fill = SystemColors.ButtonFace
-    elif form.is_dark_theme():
-        background, foreground = Color.FromArgb(20, 27, 36), Color.FromArgb(235, 240, 245)
-        fill, hover, pressed = (Color.FromArgb(*rgb) for rgb in (
-            (42, 53, 66), (55, 69, 85), (66, 82, 99),
-        ))
-    else:
-        background, foreground = Color.FromArgb(247, 249, 252), Color.FromArgb(31, 42, 56)
-        fill, hover, pressed = (Color.FromArgb(*rgb) for rgb in (
-            (229, 235, 242), (216, 225, 235), (204, 216, 229),
-        ))
+        background, fill = SystemColors.Window, SystemColors.ButtonFace
+        edge = SystemColors.WindowText
+        foreground = SystemColors.ButtonText
 
-    accent = Color.FromArgb(245, 160, 0)  # Фирменный оранжевый из темы ZapretXmel.
+    accent = Color.FromArgb(245, 160, 0)  # Фирменный оранжевый ZapretXmel.
     scale = form.DeviceDpi / 96
 
     def pixels(value):
@@ -136,40 +151,39 @@ def install_return_bar(form, surface, on_return) -> None:
     action.AccessibleName = "Вернуться к стандартному интерфейсу"
     toggle = forms.Button()
     toggle.Name = "shell-return-toggle"
-    options = forms.Button()
-    options.Name = "shell-return-options"
-    options.AccessibleName = "Настройки панели возврата"
-    options.Text = "⋯"
+    hide = forms.Button()
+    hide.Name = "shell-return-hide"
+    hide.AccessibleName = "Скрыть панель возврата…"
 
-    for button in (action, toggle, options):
+    def style_button(button):
         button.UseVisualStyleBackColor = False
         button.FlatStyle = forms.FlatStyle.Flat
         button.FlatAppearance.BorderSize = int(high_contrast)
-        button.FlatAppearance.BorderColor = SystemColors.WindowText
+        button.FlatAppearance.BorderColor = edge
         if not high_contrast:
             button.FlatAppearance.MouseOverBackColor = hover
-            button.FlatAppearance.MouseDownBackColor = pressed
-        button.BackColor = fill
+            button.FlatAppearance.MouseDownBackColor = fill
+        button.BackColor = raised if not high_contrast else fill
         button.ForeColor = foreground
+
+    for button in (action, toggle, hide):
+        style_button(button)
         button.Margin = forms.Padding(0, 0, pixels(5), 0)
         panel.Controls.Add(button)
 
     tips = forms.ToolTip()
     tips.SetToolTip(action, action.AccessibleName)
-    tips.SetToolTip(options, options.AccessibleName)
-    menu = forms.ContextMenuStrip()
-    hide_action = forms.ToolStripMenuItem("Скрыть до закрытия окна…")
-    menu.Items.Add(hide_action)
-    for control in (action, toggle, options, panel):
-        control.ContextMenuStrip = menu
+    tips.SetToolTip(hide, hide.AccessibleName)
     panel.Disposed += lambda *_: tips.Dispose()
-    panel.Disposed += lambda *_: menu.Dispose()
     compact = False
 
-    def pill_shape(shape, width, height, inset=0):
-        diameter = height - 1 - 2 * inset
-        shape.AddArc(inset, inset, diameter, diameter, 90, 180)
-        shape.AddArc(width - height + inset, inset, diameter, diameter, 270, 180)
+    def rounded_shape(shape, width, height, radius, inset=0):
+        diameter = 2 * pixels(radius)
+        right, bottom = width - 1 - inset - diameter, height - 1 - inset - diameter
+        shape.AddArc(inset, inset, diameter, diameter, 180, 90)
+        shape.AddArc(right, inset, diameter, diameter, 270, 90)
+        shape.AddArc(right, bottom, diameter, diameter, 0, 90)
+        shape.AddArc(inset, bottom, diameter, diameter, 90, 90)
         shape.CloseFigure()
 
     def set_button_size(button, width, height):
@@ -177,20 +191,24 @@ def install_return_bar(form, surface, on_return) -> None:
         if high_contrast:
             return
         with GraphicsPath() as shape:
-            pill_shape(shape, width, height)
+            rounded_shape(shape, width, height, 6)
             previous = button.Region
             button.Region = Region(shape)
             if previous is not None:
                 previous.Dispose()
 
+    def draw_outline(control, graphics, color):
+        graphics.SmoothingMode = SmoothingMode.AntiAlias
+        with GraphicsPath() as outline, Pen(color, max(1, scale)) as border:
+            rounded_shape(outline, control.Width, control.Height, 6, max(1, pixels(1)))
+            graphics.DrawPath(border, outline)
+
     def paint_icon(button, event):
         graphics = event.Graphics
         graphics.SmoothingMode = SmoothingMode.AntiAlias
         is_return = button.Name == "shell-return"
-        if is_return and not high_contrast:
-            with GraphicsPath() as outline, Pen(accent, max(1, scale)) as border:
-                pill_shape(outline, button.Width, button.Height, max(1, pixels(1)))
-                graphics.DrawPath(border, outline)
+        if not high_contrast:
+            draw_outline(button, graphics, accent if is_return else edge)
         x = button.Width // 2 if compact or not is_return else pixels(16)
         y = button.Height // 2
 
@@ -206,13 +224,15 @@ def install_return_bar(form, surface, on_return) -> None:
                 line(-5, -1, 3, -1)
                 line(3, -1, 5, 1)
                 line(5, 1, 5, 5)
-            else:
+            elif button.Name == "shell-return-toggle":
                 direction = 1 if compact else -1
-                line(-2 * direction, -4, 2 * direction, 0)
-                line(2 * direction, 0, -2 * direction, 4)
+                line(-3 * direction, -4, direction * 2, 0)
+                line(direction * 2, 0, -3 * direction, 4)
+            else:
+                line(-5, 0, 5, 0)
 
-    action.Paint += paint_icon
-    toggle.Paint += paint_icon
+    for button in (action, toggle, hide):
+        button.Paint += paint_icon
 
     def update():
         panel.SuspendLayout()
@@ -229,8 +249,8 @@ def install_return_bar(form, surface, on_return) -> None:
                 action_width = action.GetPreferredSize(Size.Empty).Width + pixels(8)
             set_button_size(action, action_width, button_height)
             set_button_size(toggle, button_height, button_height)
-            set_button_size(options, button_height, button_height)
-            options.Visible = not compact
+            set_button_size(hide, button_height, button_height)
+            hide.Visible = not compact
             toggle.AccessibleName = "Раскрыть панель" if compact else "Свернуть панель"
             tips.SetToolTip(toggle, toggle.AccessibleName)
             action.Invalidate()
@@ -244,20 +264,106 @@ def install_return_bar(form, surface, on_return) -> None:
         update()
 
     def confirm_hide(*_):
-        answer = forms.MessageBox.Show(
-            form,
-            "Панель скроется до закрытия этого окна.\n\n"
-            "Чтобы вернуться к стандартному виду, нажмите правой кнопкой на значок "
-            "ZapretXmel в трее рядом с часами и выберите "
-            "«Вернуться к стандартному интерфейсу».",
-            "Скрыть панель возврата?",
-            forms.MessageBoxButtons.YesNo,
-            forms.MessageBoxIcon.Information,
-            forms.MessageBoxDefaultButton.Button2,
+        title = "Скрыть панель возврата?"
+        instructions = (
+            "Панель появится снова при следующем открытии оболочки.\n\n"
+            "Нажмите правой кнопкой по значку ZapretXmel в трее и выберите "
+            "«Вернуться к стандартному интерфейсу»."
         )
-        if answer == forms.DialogResult.Yes:
-            panel.Hide()
-            surface.Focus()
+        if high_contrast:
+            answer = forms.MessageBox.Show(
+                form, instructions, title, forms.MessageBoxButtons.YesNo,
+                forms.MessageBoxIcon.Information, forms.MessageBoxDefaultButton.Button2,
+            )
+            if answer != forms.DialogResult.Yes:
+                return
+        else:
+            with forms.Form() as dialog:
+                dialog.Text = title
+                dialog.AccessibleName = title
+                dialog.AutoScaleMode = getattr(forms.AutoScaleMode, "None")
+                dialog.ClientSize = Size(pixels(460), pixels(216))
+                dialog.FormBorderStyle = getattr(forms.FormBorderStyle, "None")
+                dialog.StartPosition = forms.FormStartPosition.CenterParent
+                dialog.ShowInTaskbar = False
+                dialog.BackColor = background
+                dialog.ForeColor = foreground
+
+                bar = forms.Panel()
+                bar.BackColor = header
+                bar.Location = Point(1, 1)
+                bar.Size = Size(dialog.ClientSize.Width - 2, pixels(40) - 1)
+                dialog.Controls.Add(bar)
+
+                def paint_frame(_, event):
+                    with Pen(frame) as border:
+                        event.Graphics.DrawRectangle(
+                            border, 0, 0, dialog.Width - 1, dialog.Height - 1,
+                        )
+                        event.Graphics.DrawLine(
+                            border, 1, pixels(40), dialog.Width - 2, pixels(40),
+                        )
+
+                dialog.Paint += paint_frame
+                close = forms.Button()
+                close.AccessibleName = "Закрыть"
+                close.DialogResult = forms.DialogResult.Cancel
+                style_button(close)
+                close.BackColor = header
+                close.Location = Point(bar.Width - pixels(45), 0)
+                close.Size = Size(pixels(45), bar.Height)
+
+                def paint_close(_, event):
+                    graphics = event.Graphics
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias
+                    x, y = close.Width // 2, close.Height // 2
+                    half = pixels(4)
+                    with Pen(detail, max(1, scale)) as stroke:
+                        graphics.DrawLine(stroke, x - half, y - half, x + half, y + half)
+                        graphics.DrawLine(stroke, x - half, y + half, x + half, y - half)
+
+                close.Paint += paint_close
+                bar.Controls.Add(close)
+
+                with (
+                    Font("Segoe UI", pixels(14), FontStyle.Bold, GraphicsUnit.Pixel) as heading,
+                    Font("Segoe UI", pixels(12), FontStyle.Regular, GraphicsUnit.Pixel) as body,
+                ):
+                    title_label = forms.Label()
+                    title_label.Text, title_label.Font = title, heading
+                    title_label.AutoSize = True
+                    title_label.Location = Point(pixels(15), pixels(56))
+                    description = forms.Label()
+                    description.Text, description.Font = instructions, body
+                    description.ForeColor = detail
+                    description.Location = Point(pixels(15), pixels(84))
+                    description.Size = Size(pixels(430), pixels(70))
+                    dialog.Controls.Add(title_label)
+                    dialog.Controls.Add(description)
+
+                    cancel = forms.Button()
+                    cancel.Text = "Отмена"
+                    cancel.DialogResult = forms.DialogResult.Cancel
+                    accept = forms.Button()
+                    accept.Text = "Скрыть"
+                    accept.DialogResult = forms.DialogResult.Yes
+                    for button, x in ((cancel, 282), (accept, 365)):
+                        style_button(button)
+                        button.Font = body
+                        button.Location = Point(pixels(x), pixels(160))
+                        set_button_size(button, pixels(78), pixels(42))
+                        dialog.Controls.Add(button)
+                    cancel.Paint += lambda sender, event: draw_outline(sender, event.Graphics, edge)
+                    accept.Paint += lambda sender, event: draw_outline(
+                        sender, event.Graphics, accent,
+                    )
+                    dialog.AcceptButton = cancel
+                    dialog.CancelButton = cancel
+                    dialog.ActiveControl = cancel
+                    if dialog.ShowDialog(form) != forms.DialogResult.Yes:
+                        return
+        panel.Hide()
+        surface.Focus()
 
     return_lock = Lock()
 
@@ -273,8 +379,7 @@ def install_return_bar(form, surface, on_return) -> None:
 
     toggle.Click += flip
     action.Click += request_return
-    options.Click += lambda *_: menu.Show(options, Point(0, options.Height))
-    hide_action.Click += confirm_hide
+    hide.Click += confirm_hide
     update()
     form.Controls.Add(panel)
     surface.BringToFront()
