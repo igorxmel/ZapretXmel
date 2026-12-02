@@ -1229,6 +1229,14 @@ checkver смотрит релизы, хеш берётся из нашего `.
   Ориентиры по оформлению: [Noktomezo/ZapretInteractive](https://github.com/Noktomezo/ZapretInteractive)
   и [medvedeff-true/Zapret-GUI](https://github.com/medvedeff-true/Zapret-GUI).
 
+- Оценить порт на Linux и macOS. Для Linux определить первый поддерживаемый
+  дистрибутив и проверить базовое управление ядром. Для macOS сначала выяснить,
+  какой сетевой механизм доступен и какие функции можно сохранить.
+- Оценить переход на zapret2. У Flowseal вышел официальный предрелиз
+  [2.0.0-rc2](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0-rc2).
+  Проверить совместимость нового формата стратегий, управления службой,
+  подбора и обновления ядра, включая откат на текущую версию.
+
 ## Свои стратегии
 
 Кладутся в ту же папку ядра (`strategies.add`, `strategies.duplicate`) и
