@@ -1148,8 +1148,9 @@ class MainWindow(FramelessWindow):
     def use_standard_shell(self) -> None:
         from app.ui.web_demo import leave_desktop_shell
 
+        preview = getattr(self, "_web_ui_preview", False)
         leave_desktop_shell(self)
-        if self.settings.desktop_shell:
+        if self.settings.desktop_shell and not preview:
             self.settings.desktop_shell = ""
             try:
                 self.settings.save()

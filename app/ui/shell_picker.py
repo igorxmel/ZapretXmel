@@ -18,7 +18,7 @@ from PyQt6.QtCore import (
     QVariantAnimation,
     pyqtSignal,
 )
-from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QLinearGradient, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -128,17 +128,9 @@ class ShellCatalogButton(QPushButton):
             painter.drawRoundedRect(rect, 6, 6)
 
             outline = QColor(BRAND["orange"])
-            sweep = QConicalGradient(rect.center(), 90)
-            sweep.setColorAt(0.0, outline)
-            if self._progress < 0.998:
-                sweep.setColorAt(max(0.001, self._progress - 0.035), outline)
-                outline.setAlpha(0)
-                sweep.setColorAt(self._progress, outline)
-                sweep.setColorAt(1.0, outline)
-            else:
-                sweep.setColorAt(1.0, outline)
+            outline.setAlphaF(progress)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QBrush(sweep), 1.4))
+            painter.setPen(QPen(outline, 1.4))
             painter.drawRoundedRect(rect, 6, 6)
 
             painter.setOpacity(progress)

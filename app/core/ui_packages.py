@@ -141,7 +141,23 @@ def read_package(
         raise PackageError(f"Оболочка «{name}» отсутствует в каталоге.")
     raw = read("manifest.json", 64 * 1024)
     verify(raw, entries[name], "manifest.json")
-    manifest = parse_json(raw)
+    return _assemble_package(name, parse_json(raw), read)
+
+
+def load_preview_package(directory: Path) -> UiPackage:
+    """Читает локальный черновик. Проверки формата такие же, как у каталога."""
+    name = directory.name
+    if not PACKAGE_ID.fullmatch(name):
+        raise PackageError("Назовите папку оболочки так же, как её ID в манифесте.")
+    manifest = parse_json(read_file(directory, "manifest.json", 64 * 1024))
+    return _assemble_package(
+        name, manifest, lambda file, limit: read_file(directory, file, limit), draft=True,
+    )
+
+
+def _assemble_package(
+    name: str, manifest: dict, read: Callable[[str, int], bytes], *, draft: bool = False,
+) -> UiPackage:
     if manifest.get("id") != name:
         raise PackageError("Идентификатор оболочки не совпадает с каталогом.")
     if type(manifest.get("api")) is not int or manifest["api"] != API_VERSION:
@@ -161,7 +177,8 @@ def read_package(
         if not FILE_NAME.fullmatch(file) or mime is None:
             raise PackageError("Имя или тип файла пакета не поддерживается.")
         data = read(file, remaining)
-        verify(data, checksum, file)
+        if not draft:
+            verify(data, checksum, file)
         remaining -= len(data)
         routes["/" + file] = (mime, data)
     routes["/"] = routes["/index.html"]

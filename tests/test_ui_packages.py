@@ -9,7 +9,13 @@ import pytest
 
 from app.core import community_ui
 from app.core.config import Settings
-from app.core.ui_packages import PackageError, load_catalog, load_desktop_package, load_package
+from app.core.ui_packages import (
+    PackageError,
+    load_catalog,
+    load_desktop_package,
+    load_package,
+    load_preview_package,
+)
 
 CATALOG = Path(__file__).resolve().parents[1] / "assets/web-ui-demo"
 
@@ -107,3 +113,24 @@ def test_manifest_declares_features_and_covers_each_with_a_check(tmp_path, chang
     else:
         package = load_desktop_package(catalog, "console")
         assert package.missing == ("Управление Telegram-прокси",)
+
+
+def test_preview_loads_edited_files_without_a_catalog(tmp_path):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    source = package / "app.js"
+    source.write_bytes(b"// locally edited")
+    manifest = (package / "manifest.json").read_bytes()
+    assert load_preview_package(package).routes["/app.js"][1] == b"// locally edited"
+    assert (package / "manifest.json").read_bytes() == manifest
+
+
+def test_preview_rejects_references_outside_the_package(tmp_path):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    manifest_path = package / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["files"]["../escape.js"] = ""
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(PackageError, match="Имя или тип"):
+        load_preview_package(package)

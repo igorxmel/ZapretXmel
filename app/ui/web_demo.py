@@ -291,7 +291,7 @@ def leave_desktop_shell(window) -> None:
 def start_demo(
     app, window, *, routes=None, open_webview: bool = False,
     automatic: bool = False, on_ready: Callable[[], None] | None = None,
-    package_name: str = "console",
+    package_name: str = "console", preview: bool = False,
 ) -> bool:
     def report_error(message: str) -> None:
         if automatic:
@@ -350,6 +350,7 @@ def start_demo(
         app.aboutToQuit.disconnect(stop_session)
         window._web_ui_session = None
         window._web_ui_desktop = False
+        window._web_ui_preview = False
         if getattr(window, "_web_ui_active", False):
             window._web_ui_active = False
             window._tray.set_desktop_shell(False)
@@ -394,6 +395,7 @@ def start_demo(
     app.aboutToQuit.connect(stop_session)
     window._web_ui_session = (dialog, stop_session)
     window._web_ui_desktop = open_webview
+    window._web_ui_preview = preview
     readiness.timeout.connect(update_status)
     readiness.start(300)
     if open_webview:

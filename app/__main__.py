@@ -19,7 +19,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
 from app import logging_setup, smoke
-from app.core import autostart, elevation, location, paths, singleton
+from app.core import autostart, elevation, location, paths, singleton, ui_packages
 from app.core.config import Settings
 from app.core.updater import selfupdate
 from app.ui import dialogs, fonts, motion, polish, theme
@@ -313,6 +313,11 @@ def main() -> int:
         # только в коде возврата: ноль означает, что все модули на месте.
         return 0
 
+    preview = next(
+        (arg.partition("=")[2] for arg in sys.argv[1:]
+         if arg == "--preview-shell" or arg.startswith("--preview-shell=")),
+        None,
+    )
     paths.ensure_dirs()
     logging_setup.setup()
     checking = smoke.requested()
@@ -335,7 +340,7 @@ def main() -> int:
     # Флаг для разработки: позволяет открыть интерфейс без запроса UAC.
     # Управление обходом в таком режиме не работает — это ожидаемо.
     # Проверка сборки идёт на машине, где права уже есть, и окно UAC ей не нужно.
-    skip_elevation = "--no-elevate" in sys.argv or checking
+    skip_elevation = "--no-elevate" in sys.argv or checking or preview is not None
 
     set_app_identity()
 
@@ -385,7 +390,9 @@ def main() -> int:
         (arg for arg in sys.argv[1:] if arg == "--web-ui-demo" or arg.startswith("--web-ui-demo=")),
         None,
     )
-    window.open_saved_shell_on_present = bool(settings.desktop_shell and not checking and not demo)
+    window.open_saved_shell_on_present = bool(
+        settings.desktop_shell and not checking and not demo and preview is None
+    )
     if settings.start_minimized or singleton.TRAY_FLAG in sys.argv:
         window.hide()
     else:
@@ -393,6 +400,20 @@ def main() -> int:
 
     if checking:
         smoke.run(app, window)
+    elif preview is not None:
+        from pathlib import Path
+
+        from app.ui.web_demo import start_demo
+
+        try:
+            if not preview:
+                raise ui_packages.PackageError("Укажите папку через --preview-shell=ПУТЬ.")
+            package = ui_packages.load_preview_package(Path(preview))
+        except ui_packages.PackageError as error:
+            dialogs.tell(window, "Предпросмотр оболочки", str(error))
+            window.present()
+        else:
+            start_demo(app, window, routes=package.routes, open_webview=True, preview=True)
     elif demo:
         from app.ui.web_demo import start_demo
 
