@@ -144,9 +144,12 @@ def confirm(
     *,
     action: str = "Продолжить",
     danger: bool = False,
+    on_top: bool = False,
 ) -> bool:
     """Спрашивает подтверждение. Кнопка согласия названа своим действием."""
     dialog = Dialog(parent, title, text, details, tone="danger" if danger else "")
+    if on_top:
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     dialog.add_action("Отмена")
     dialog.add_action(action, danger=danger, primary=not danger)
     return dialog.ask() == action
@@ -194,8 +197,11 @@ def tell(
     *,
     tone: str = "",
     button: str = "Понятно",
+    on_top: bool = False,
 ) -> None:
     """Сообщает что-то, на что нужно просто ответить «ладно»."""
     dialog = Dialog(parent, title, text, details, tone=tone)
+    if on_top:
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     dialog.add_action(button, primary=True)
     dialog.ask()

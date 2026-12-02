@@ -6,10 +6,15 @@ import hashlib
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import __version__ as APP_VERSION
+from app.core.updater.github import parse_version
+
 API_VERSION = 1
+_RELEASE_NUMBER = r"(?:0|[1-9][0-9]*)"
+_APP_VERSION_RE = re.compile(rf"{_RELEASE_NUMBER}(?:\.{_RELEASE_NUMBER}){{2}}(?:-rc\.[1-9][0-9]*)?")
 MIME = {
     ".html": "text/html",
     ".css": "text/css",
@@ -36,9 +41,54 @@ class PackageError(ValueError):
 
 
 @dataclass(frozen=True)
+class AppCompatibility:
+    minimum: str
+    tested_with: str
+
+
+@dataclass(frozen=True)
 class UiPackage:
     routes: dict[str, tuple[str, bytes]]
     missing: tuple[str, ...]
+    titlebar: dict[str, str | int] = field(default_factory=dict)
+    compatibility: AppCompatibility | None = None
+
+
+def _app_compatibility(manifest: dict) -> AppCompatibility | None:
+    if "appCompatibility" not in manifest:
+        return None
+    data = manifest["appCompatibility"]
+    if not isinstance(data, dict) or data.keys() != {"minimum", "testedWith"}:
+        raise PackageError("В appCompatibility укажите minimum и testedWith.")
+
+    for key, value in data.items():
+        if not isinstance(value, str) or len(value) > 40 or not _APP_VERSION_RE.fullmatch(value):
+            raise PackageError(f"В appCompatibility.{key} укажите версию ZapretXmel.")
+
+    minimum = parse_version(data["minimum"])
+    if parse_version(data["testedWith"]) < minimum:
+        raise PackageError("Проверенная версия ZapretXmel не может быть ниже минимальной.")
+    if parse_version(APP_VERSION) < minimum:
+        raise PackageError(
+            f"Для этой оболочки нужен ZapretXmel {data['minimum']} или новее. "
+            f"Установлена версия {APP_VERSION}."
+        )
+    return AppCompatibility(data["minimum"], data["testedWith"])
+
+
+def _titlebar(manifest: dict) -> dict[str, str | int]:
+    style = manifest.get("titlebar", {})
+    colors = {"background", "foreground", "button", "accent"}
+    if not isinstance(style, dict) or style.keys() - (colors | {"radius"}):
+        raise PackageError("Неизвестный параметр оформления верхней панели.")
+    for key, value in style.items():
+        valid = (
+            type(value) is int and 0 <= value <= 12 if key == "radius"
+            else isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+        )
+        if not valid:
+            raise PackageError(f"Недопустимое значение titlebar.{key}.")
+    return style
 
 
 def _missing_features(manifest: dict) -> tuple[str, ...]:
@@ -162,10 +212,13 @@ def _assemble_package(
         raise PackageError("Идентификатор оболочки не совпадает с каталогом.")
     if type(manifest.get("api")) is not int or manifest["api"] != API_VERSION:
         raise PackageError("Версия API оболочки не поддерживается.")
-    for field in ("title", "version"):
-        value = manifest.get(field)
+    for key in ("title", "version"):
+        value = manifest.get(key)
         if not isinstance(value, str) or not 0 < len(value.strip()) <= 80:
-            raise PackageError(f"Укажите поле {field} в манифесте.")
+            raise PackageError(f"Укажите поле {key} в манифесте.")
+    compatibility = _app_compatibility(manifest)
+    if draft and compatibility is None:
+        raise PackageError("Добавьте appCompatibility.minimum и testedWith в манифест оболочки.")
     missing = _missing_features(manifest)
     files = manifest.get("files")
     if not isinstance(files, dict) or "index.html" not in files or len(files) > 40:
@@ -182,4 +235,4 @@ def _assemble_package(
         remaining -= len(data)
         routes["/" + file] = (mime, data)
     routes["/"] = routes["/index.html"]
-    return UiPackage(routes, missing)
+    return UiPackage(routes, missing, _titlebar(manifest), compatibility)

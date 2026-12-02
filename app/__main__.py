@@ -413,7 +413,10 @@ def main() -> int:
             dialogs.tell(window, "Предпросмотр оболочки", str(error))
             window.present()
         else:
-            start_demo(app, window, routes=package.routes, open_webview=True, preview=True)
+            start_demo(
+                app, window, routes=package.routes, open_webview=True,
+                preview=True, titlebar=package.titlebar,
+            )
     elif demo:
         from app.ui.web_demo import start_demo
 

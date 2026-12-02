@@ -566,8 +566,10 @@ class ProfilesView(QWidget):
 
     def _delete_profile(self) -> None:
         profile = self._current_profile()
-        if profile is None:
-            return
+        if profile is not None:
+            self.confirm_delete_profile(profile)
+
+    def confirm_delete_profile(self, profile: Profile) -> None:
         if not dialogs.confirm(
             self,
             "Удалить профиль",

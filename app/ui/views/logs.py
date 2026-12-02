@@ -132,6 +132,9 @@ class LogsView(QWidget):
             self._view.appendPlainText(line)
             self._update_count()
 
+    def engine_lines(self, count: int) -> list[str]:
+        return self._lines[WINWS][-count:]
+
     def load_tail(self, lines: list[str]) -> None:
         """Подхватывает уже накопленный вывод при первом открытии экрана."""
         if lines and not self._lines[WINWS]:

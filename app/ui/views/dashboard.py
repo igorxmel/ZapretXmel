@@ -266,6 +266,9 @@ class DashboardView(QWidget):
         body.addStretch(1)
         return card
 
+    def confirm_repair(self) -> None:
+        self._panel._repair_clicked()
+
     def reload(self) -> None:
         self._panel.reload()
 

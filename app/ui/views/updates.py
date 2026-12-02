@@ -87,6 +87,7 @@ class UpdatesView(QWidget):
         # Что сейчас ставится само, без нажатия: о конце такой установки
         # говорит уже окно, а не строка состояния в разделе.
         self._auto = ""
+        self._shell_update = None
         # Было ли включено то, что установка выключает: обход для ядра, прокси
         # для самого прокси. Сами поставили — сами и включим обратно.
         self._auto_resume = False
@@ -242,7 +243,7 @@ class UpdatesView(QWidget):
 
     def auto_busy(self) -> bool:
         """Идёт ли сейчас любая установка из этого раздела."""
-        return self._app_busy() or self._card_busy()
+        return self._app_busy() or self._card_busy() or self._shell_update is not None
 
     def auto_install(self, item: updates.Available) -> bool:
         """Ставит найденное без нажатия. False — сейчас не получилось начать.
@@ -346,9 +347,12 @@ class UpdatesView(QWidget):
         self._app_install.setText("Перезапустить")
         self._app_install.setEnabled(True)
 
-    def _update_app(self) -> None:
+    def _update_app(self, *, stage_only: bool = False) -> None:
         release = getattr(self, "_new_app", None)
-        if release is None and selfupdate.staged_version() and self._auto != updates.APP:
+        if (
+            not stage_only and release is None
+            and self._auto != updates.APP and selfupdate.staged_version()
+        ):
             self._app_updated(selfupdate.staged_version())
             return
         if release is None or self._app_busy():
@@ -363,9 +367,20 @@ class UpdatesView(QWidget):
         self._app_worker = AppUpdateWorker(release)
         self._app_worker.progress.connect(self._app_say)
         self._app_worker.percent.connect(self._app_progress.setValue)
-        self._app_worker.done.connect(self._app_updated)
+        self._app_worker.done.connect(
+            self._shell_app_staged if stage_only else self._app_updated,
+        )
+        self._track_shell_update(updates.SOURCE_APP, self._app_worker)
         self._app_worker.failed.connect(self._app_failed)
         self._app_worker.start()
+
+    def _shell_app_staged(self, _version: str) -> None:
+        self.busy_changed.emit(False)
+        self._app_progress.hide()
+        self._new_app = None
+        self._app_check.setEnabled(True)
+        self._offer_restart()
+        self.something_updated.emit()
 
     def _app_updated(self, version) -> None:
         self._app_progress.hide()
@@ -735,6 +750,46 @@ class UpdatesView(QWidget):
 
         self._show_known_for_card()
 
+    def start_shell_update(
+        self, component: str, available: updates.Available | None, notify,
+    ) -> bool:
+        if self.auto_busy() or (available is not None and available.release is None):
+            return False
+        if component == updates.SOURCE_APP and (
+            available is None or not github.is_newer(available.latest, selfupdate.newest_here())
+        ):
+            return False
+        self._shell_update = (component, notify)
+        if component == updates.SOURCE_APP and available is not None:
+            self._new_app = available.release
+            self._update_app(stage_only=True)
+        elif component == updates.SOURCE_CORE and available is not None:
+            self._latest = available.release
+            self._install()
+        elif component == updates.SOURCE_CORE:
+            self.install_core()
+        elif component == updates.SOURCE_PROXY:
+            self._update_proxy()
+        else:
+            self._shell_update = None
+            return False
+        return True
+
+    def _track_shell_update(self, component: str, worker) -> None:
+        requested = self._shell_update
+        if requested is None or requested[0] != component:
+            return
+        self._shell_update = None
+        notify = requested[1]
+        worker.percent.connect(lambda value: notify(state="running", percent=value))
+        worker.done.connect(lambda version: notify(
+            state="done", percent=100, version=str(version),
+            restartRequired=component == updates.SOURCE_APP,
+        ))
+        worker.failed.connect(lambda _error: notify(
+            state="failed", error="Не удалось установить обновление. Подробности в журнале.",
+        ))
+
     def install_core(self) -> None:
         """Ставит ядро сразу, без лишних нажатий.
 
@@ -776,6 +831,10 @@ class UpdatesView(QWidget):
                 self._install()
         else:
             self._install_after_check = False
+            requested = self._shell_update
+            if requested is not None and requested[0] == updates.SOURCE_CORE:
+                self._shell_update = None
+                requested[1](state="done", version=installed, percent=100)
             self._install_button.setEnabled(False)
             self._status.setStyleSheet(f"color: {COLORS['success']};")
             self._status.setText("Установлена последняя версия")
@@ -797,6 +856,7 @@ class UpdatesView(QWidget):
         self._worker.percent.connect(self._progress.setValue)
         self._worker.done.connect(self._installed)
         self._worker.failed.connect(self._fail)
+        self._track_shell_update(updates.SOURCE_CORE, self._worker)
         self._worker.start()
 
     def _installed(self, version: str) -> None:
@@ -817,21 +877,23 @@ class UpdatesView(QWidget):
 
     def _rollback(self) -> None:
         backup = self._backups.currentData()
-        if backup is None:
-            return
+        if backup is not None:
+            self.rollback_to(backup)
 
+    def rollback_to(self, backup: install.Backup) -> str | None:
         self.controller.stop()
         try:
             version = install.rollback(backup)
         except install.InstallError as error:
             self._fail(str(error))
-            return
+            return None
 
         self.reload()
         self.controller.message.emit(f"Выполнен откат на версию {version}")
         self.controller.refresh()
         # После отката ядро снова старое — об этом должно напоминать.
         self.something_updated.emit()
+        return version
 
     def _update_ipset(self) -> None:
         self._status.setText("Скачиваю список IP-адресов…")
@@ -858,6 +920,7 @@ class UpdatesView(QWidget):
         self._proxy_worker.percent.connect(self._progress.setValue)
         self._proxy_worker.done.connect(self._proxy_updated)
         self._proxy_worker.failed.connect(self._proxy_failed)
+        self._track_shell_update(updates.SOURCE_PROXY, self._proxy_worker)
         self._proxy_worker.start()
 
     def _proxy_updated(self, version: str) -> None:
@@ -923,6 +986,12 @@ class UpdatesView(QWidget):
         self.reload()
 
     def _fail(self, message: str) -> None:
+        if self._install_after_check:
+            self._install_after_check = False
+            requested = self._shell_update
+            if requested is not None and requested[0] == updates.SOURCE_CORE:
+                self._shell_update = None
+                requested[1](state="failed", error="Не удалось проверить версию ядра.")
         self.busy_changed.emit(False)
         self._progress.hide()
         self._check_button.setEnabled(True)

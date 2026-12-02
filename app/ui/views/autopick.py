@@ -551,7 +551,7 @@ class AutoPickView(QWidget):
         self._resume_button.hide()
         self._launch(specs, "services", chosen, done=unfinished.scores)
 
-    def _start(self) -> None:
+    def _start(self, *, shell: bool = False) -> None:
         """Отклик — сразу, подготовка — следующим кадром.
 
         Раньше кнопка 2–3 секунды не отвечала: до запуска окно читало все стратегии и
@@ -559,14 +559,14 @@ class AutoPickView(QWidget):
         """
         self._start_button.setEnabled(False)
         self._start_button.setText("Готовлю подбор…")
-        QTimer.singleShot(0, self._start_now)
+        QTimer.singleShot(0, lambda: self._start_now(shell=shell))
 
     def _ready(self) -> None:
         """Кнопка снова «Запустить подбор» — подбор так и не начался."""
         self._start_button.setText(START_TEXT)
         self._start_button.setEnabled(True)
 
-    def _start_now(self) -> None:
+    def _start_now(self, *, shell: bool = False) -> None:
         if self.controller.repair.running:
             self.controller.error.emit("Идёт починка, дождитесь её конца.")
             self._ready()
@@ -587,9 +587,12 @@ class AutoPickView(QWidget):
 
         # Быстрая проверка, по адресу выхода. Полная спрашивала PowerShell и держала
         # кнопку секунд шесть, а при VPN в режиме TUN всё равно приходила к тому же.
-        if (tunnel := vpn.detect_fast()) is not None and not self._ignore_vpn:
+        if (tunnel := vpn.detect_fast()) is not None and (shell or not self._ignore_vpn):
             self._ready()
-            self._warn_about_vpn(tunnel)
+            if shell:
+                self._status.setText("Выключите VPN перед подбором.")
+            else:
+                self._warn_about_vpn(tunnel)
             return
 
         if mode == "dpi" and not self._dpi_targets:

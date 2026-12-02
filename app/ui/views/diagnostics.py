@@ -305,6 +305,16 @@ class DiagnosticsView(QWidget):
             return
         self._run_net(lambda _host: discordcache.clear(), needs_site=False)
 
+    def shell_network_status(self) -> dict:
+        task = getattr(self, "_net_task", None)
+        return {"running": task is not None and task.isRunning(),
+                "result": self._net_result.toPlainText()}
+
+    def shell_run_network(self, index: int, host: str) -> None:
+        _title, _tip, _command, worker, needs_site = self._net_actions[index]
+        self._site.setText(host)
+        self._run_net(worker, needs_site=needs_site)
+
     def _run_net(self, worker, needs_site: bool = True) -> None:
         """Запускает проверку в потоке: ping и tracert идут десятки секунд."""
         raw = self._site.text().strip()
@@ -354,7 +364,16 @@ class DiagnosticsView(QWidget):
         if not self._ran:
             self.run_checks()
 
+    def shell_result(self) -> dict:
+        return {
+            "running": self._task is not None and self._task.isRunning(),
+            "findings": getattr(self, "_shell_findings", []),
+            "failed": getattr(self, "_shell_failed", False),
+        }
+
     def run_checks(self) -> None:
+        self._shell_failed = False
+        self._shell_findings = []
         self._ran = True
         self._run_button.setEnabled(False)
         self._summary.setText("Собираю сведения о системе…")
@@ -369,6 +388,10 @@ class DiagnosticsView(QWidget):
         return rules.evaluate(collectors.collect())
 
     def _show_findings(self, findings: list[Finding]) -> None:
+        self._shell_findings = [
+            {"id": item.id, "severity": item.severity.name.lower(), "title": item.title}
+            for item in findings
+        ]
         self._run_button.setEnabled(True)
         self._clear()
 
@@ -442,6 +465,7 @@ class DiagnosticsView(QWidget):
             self.controller.error.emit(f"Не удалось исправить: {finding.title}")
 
     def _fail(self, message: str) -> None:
+        self._shell_failed = True
         self._run_button.setEnabled(True)
         self._discord_button.setEnabled(True)
         self._summary.setText(f"Проверка не удалась: {message}")

@@ -134,3 +134,80 @@ def test_preview_rejects_references_outside_the_package(tmp_path):
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(PackageError, match="Имя или тип"):
         load_preview_package(package)
+
+
+@pytest.mark.parametrize("style", [
+    {"background": "transparent"}, {"radius": -1}, {"radius": True}, {"extra": "value"},
+])
+def test_preview_rejects_invalid_titlebar_styles(tmp_path, style):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    manifest_path = package / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["titlebar"] = style
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(PackageError, match="верхней панели|titlebar"):
+        load_preview_package(package)
+
+
+def test_preview_keeps_custom_titlebar_settings(tmp_path):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    manifest_path = package / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    style = {"background": "#223044", "accent": "#87c9ff", "radius": 10}
+    manifest["titlebar"] = style
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert load_preview_package(package).titlebar == style
+
+
+@pytest.mark.parametrize(("current", "minimum", "tested_with", "accepted"), [
+    ("0.6.3-rc.2", "0.6.3", "0.6.3", False),
+    ("0.6.3", "0.6.3-rc.2", "0.6.3", True),
+    ("0.7.0", "0.6.3", "0.6.3", True),
+    ("0.6.3", "0.6.3", "0.7.0", True),
+])
+def test_app_compatibility_enforces_only_minimum(
+    monkeypatch, current, minimum, tested_with, accepted,
+):
+    from app.core import ui_packages
+
+    monkeypatch.setattr(ui_packages, "APP_VERSION", current)
+    manifest = {"appCompatibility": {"minimum": minimum, "testedWith": tested_with}}
+    if accepted:
+        result = ui_packages._app_compatibility(manifest)
+        assert result.minimum == minimum and result.tested_with == tested_with
+    else:
+        with pytest.raises(PackageError, match=r"0\.6\.3 или новее"):
+            ui_packages._app_compatibility(manifest)
+
+
+@pytest.mark.parametrize("data", [
+    None,
+    {"minimum": "0.6.3"},
+    {"minimum": ">=0.6.3", "testedWith": "0.6.3"},
+    {"minimum": "0.6.3", "testedWith": "0.6.3-rc.1"},
+])
+def test_app_compatibility_rejects_malformed_or_reversed_versions(data):
+    from app.core import ui_packages
+
+    with pytest.raises(PackageError):
+        ui_packages._app_compatibility({"appCompatibility": data})
+
+
+def test_legacy_catalog_package_loads_without_app_compatibility(tmp_path):
+    catalog = tmp_path / "demo"
+    copytree(CATALOG, catalog)
+    path = catalog / "console" / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    del manifest["appCompatibility"]
+    data = json.dumps(manifest).encode()
+    path.write_bytes(data)
+    index = catalog / "catalog.json"
+    index.write_text(json.dumps({"schema": 1, "packages": {
+        "console": hashlib.sha256(data).hexdigest(),
+    }}), encoding="utf-8")
+
+    assert load_desktop_package(catalog, "console").compatibility is None
+    with pytest.raises(PackageError, match="appCompatibility"):
+        load_preview_package(catalog / "console")

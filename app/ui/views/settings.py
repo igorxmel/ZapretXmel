@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import suppress
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal
@@ -130,6 +131,7 @@ class SettingsView(QWidget):
         self.controller = controller
         self._loading = False
         self._relocate_task: Task | None = None
+        self._remove_task: Task | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -158,6 +160,9 @@ class SettingsView(QWidget):
             self._page_index[key] = self._pages.addWidget(self._page(build()))
         layout.addWidget(self._pages, 1)
         self._tabs.changed.connect(lambda key: self._pages.setCurrentIndex(self._page_index[key]))
+
+    def show_tab(self, key: str) -> None:
+        self._tabs.select(key)
 
     @staticmethod
     def _page(card: Card) -> QScrollArea:
@@ -429,11 +434,14 @@ class SettingsView(QWidget):
         if not name:
             return
         try:
-            count = backup.export(Path(name), self.controller.settings)
+            self.export_backup(Path(name))
         except OSError as error:
             self.controller.error.emit(f"Не удалось выгрузить настройки: {error}")
-            return
+
+    def export_backup(self, target: Path) -> int:
+        count = backup.export(target, self.controller.settings)
         self.controller.message.emit(f"Настройки выгружены, своих файлов: {count}")
+        return count
 
     def _import_settings(self) -> None:
         name, _ = QFileDialog.getOpenFileName(self, "Загрузить настройки", "", "Архив (*.zip)")
@@ -451,17 +459,19 @@ class SettingsView(QWidget):
             return
 
         try:
-            result = backup.restore(Path(name), self.controller.settings)
+            self.restore_backup(Path(name))
         except backup.BackupError as error:
             self.controller.error.emit(f"Не удалось загрузить настройки: {error}")
-            return
 
+    def restore_backup(self, source: Path) -> backup.ImportResult:
+        result = backup.restore(source, self.controller.settings)
         self.reload()
         self.controller.refresh()
         note = f"Настройки загружены, файлов: {len(result.restored)}"
         if result.skipped:
             note += f", пропущено: {len(result.skipped)}"
         self.controller.message.emit(note)
+        return result
 
     def _build_checks_card(self) -> Card:
         """Сторож и то, с какими сроками идут проверки.
@@ -689,7 +699,6 @@ class SettingsView(QWidget):
             self._reload_fakes()
         finally:
             self._loading = False
-        self._relocate_task: Task | None = None
 
     def _reload_fakes(self) -> None:
         self._fake_slot.clear()
@@ -723,20 +732,41 @@ class SettingsView(QWidget):
         if not chosen:
             return
 
-        target = location.folder_for(Path(chosen))
+        self.relocate_to(Path(chosen))
+
+    def relocate_to(self, folder: Path, *, guard=None, notify=None) -> bool:
+        target = location.folder_for(folder)
         reason = location.check_target(target)
         if reason:
-            self._refuse_folder(reason)
-            return
+            if guard is None:
+                self._refuse_folder(reason)
+            if notify is not None:
+                notify(state="failed", error="Папка не подходит для переноса.")
+            return False
 
-        if not self._confirm_relocation(target):
-            return
+        if not self._confirm_relocation(target, on_top=guard is not None):
+            return False
+        if guard is not None:
+            guard()
+        if self._relocate_task is not None and self._relocate_task.isRunning():
+            if notify is not None:
+                notify(state="failed", error="Перенос уже выполняется.")
+            return False
 
         self._relocate_task = Task(self.controller.relocate, target)
+        if notify is not None:
+            self._relocate_task.done.connect(lambda moved: notify(
+                state="done" if moved else "failed",
+                **({} if moved else {"error": "Перенос не выполнен."}),
+            ))
+            self._relocate_task.failed.connect(lambda _error: notify(
+                state="failed", error="Перенос не выполнен.",
+            ))
         self._relocate_task.done.connect(self._relocated)
         self._relocate_task.failed.connect(self.controller.error.emit)
         self._relocate_task.start()
         self._folder_hint.setText(f"Переношу установку в {target}…")
+        return True
 
     def _relocated(self, moved_to) -> None:
         """Завершает переезд: обновляет ярлык и перезапускает программу.
@@ -770,7 +800,9 @@ class SettingsView(QWidget):
         if self._loading:
             return
 
-        wanted = TRAY_STYLES.get(title, "classic")
+        self.set_tray_style(TRAY_STYLES.get(title, "classic"))
+
+    def set_tray_style(self, wanted: str) -> None:
         if wanted == self.controller.settings.tray_style:
             return
 
@@ -819,16 +851,24 @@ class SettingsView(QWidget):
             self.reload()
             return
 
-        setattr(self.controller.settings, field, value)
-        self.controller.settings.save()
+        self.restart_with_setting(field, value)
 
+    def restart_with_setting(self, field: str, value) -> bool:
+        settings = self.controller.settings
+        previous = getattr(settings, field)
+        setattr(settings, field, value)
         try:
+            settings.save()
             location.restart(paths.executable())
         except Exception as error:  # noqa: BLE001 — причину показываем пользователю
+            setattr(settings, field, previous)
+            with suppress(OSError):
+                settings.save()
             self.controller.error.emit(str(error))
-            return
+            return False
 
         QApplication.quit()
+        return True
 
     def _toggle_shortcut(self, wanted: bool) -> None:
         self._toggle_link(shortcut.DESKTOP, wanted)
@@ -853,7 +893,7 @@ class SettingsView(QWidget):
     def _refuse_folder(self, reason: str) -> None:
         dialogs.tell(self, "Папка не подходит", reason, tone="warning")
 
-    def _confirm_relocation(self, target: Path) -> bool:
+    def _confirm_relocation(self, target: Path, *, on_top: bool = False) -> bool:
         """Переезд останавливает обход и трогает сотню мегабайт — спросим прямо."""
         size = location.installed_size_mb()
         free = location.free_space_mb(target)
@@ -869,16 +909,20 @@ class SettingsView(QWidget):
             details.insert(1, "Места на диске может не хватить.")
 
         return dialogs.confirm(
-            self,
+            None if on_top else self,
             "Сменить папку установки",
             f"Перенести ядро и настройки в {target}?",
             "\n\n".join(details),
             action="Перенести",
+            on_top=on_top,
         )
 
     # --- удаление --------------------------------------------------------
 
     def _remove(self, what: str) -> None:
+        self.remove_component(what)
+
+    def remove_component(self, what: str, *, guard=None, notify=None) -> bool:
         """Убирает ядро, прокси или всё сразу — после прямого подтверждения."""
         titles = {
             "core": (
@@ -903,14 +947,21 @@ class SettingsView(QWidget):
             details += "\n\nОстанется: " + ", ".join(uninstall.leftovers()) + "."
 
         if not dialogs.confirm(
-            self,
+            None if guard is not None else self,
             "Удаление",
             f"Удалить {title}?",
             details + "\n\nОтменить это нельзя.",
             action="Удалить",
             danger=True,
+            on_top=guard is not None,
         ):
-            return
+            return False
+        if guard is not None:
+            guard()
+        if self._remove_task is not None and self._remove_task.isRunning():
+            if notify is not None:
+                notify(state="failed", error="Удаление уже выполняется.")
+            return False
 
         actions = {
             "core": uninstall.remove_core,
@@ -920,23 +971,34 @@ class SettingsView(QWidget):
         # Снятие службы ходит в `sc`, а папка ядра — это сотня мегабайт:
         # в потоке интерфейса окно замерло бы до конца удаления.
         self._remove_task = Task(actions[what])
-        self._remove_task.done.connect(lambda result: self._removed(what, result))
+        if notify is not None:
+            self._remove_task.done.connect(lambda result: notify(
+                state="done", removedCount=len(result.gone), keptCount=len(result.kept),
+                needsReboot=result.needs_reboot,
+            ))
+            self._remove_task.failed.connect(lambda _error: notify(
+                state="failed", error="Не удалось удалить компонент.",
+            ))
+        self._remove_task.done.connect(
+            lambda result: self._removed(what, result, on_top=guard is not None),
+        )
         self._remove_task.failed.connect(self.controller.error.emit)
         self._remove_task.start()
         self.controller.message.emit(f"Удаляю {title}…")
+        return True
 
-    def _removed(self, what: str, result: uninstall.Removed) -> None:
+    def _removed(self, what: str, result: uninstall.Removed, *, on_top: bool = False) -> None:
         self.controller.message.emit(f"Удаление: {result.summary}")
         self.controller.refresh()
         self.reload()
 
         if what == "all":
-            self._say_goodbye()
+            self._say_goodbye(on_top=on_top)
 
-    def _say_goodbye(self) -> None:
+    def _say_goodbye(self, *, on_top: bool = False) -> None:
         """Объясняет, что осталось сделать руками, и закрывает программу."""
         dialogs.tell(
-            self,
+            None if on_top else self,
             "Готово",
             "Данные программы удалены.",
             f"Осталось стереть сам файл {paths.executable().name} — работающую "
@@ -945,6 +1007,7 @@ class SettingsView(QWidget):
             "которых защищают антивирусы.\n\nСейчас программа закроется.",
             tone="success",
             button="Закрыть",
+            on_top=on_top,
         )
         QApplication.quit()
 
@@ -958,7 +1021,9 @@ class SettingsView(QWidget):
     def _save_run_mode(self) -> None:
         if self._loading:
             return
-        mode = RUN_MODES[self._run_mode.currentText()]
+        self.set_run_mode(RUN_MODES[self._run_mode.currentText()])
+
+    def set_run_mode(self, mode: str) -> None:
         self.controller.settings.run_mode = mode
         self.controller.settings.save()
         self._run_mode_hint.setText(RUN_MODE_HINTS[mode])
@@ -1081,11 +1146,15 @@ class SettingsView(QWidget):
     def _toggle_autostart(self, enabled: bool) -> None:
         if self._loading:
             return
-        if autostart.set_enabled(enabled):
-            self.controller.settings.autostart_with_windows = enabled
-            self.controller.settings.save()
-        else:
+        if not self.set_windows_autostart(enabled):
             self.controller.error.emit("Не удалось изменить автозапуск")
+
+    def set_windows_autostart(self, enabled: bool) -> bool:
+        if not autostart.set_enabled(enabled):
+            return False
+        self.controller.settings.autostart_with_windows = enabled
+        self.controller.settings.save()
+        return True
 
     def _save_game_filter(self) -> None:
         if self._loading:

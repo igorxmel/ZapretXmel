@@ -122,3 +122,37 @@ def test_reminders_skip_ignored_sources() -> None:
 def test_ignored_choice_survives_restart() -> None:
     assert Settings.from_dict({"ignored_updates": [PROXY]}).ignored_updates == [PROXY]
     assert Settings.from_dict({}).ignored_updates == []
+
+
+def test_shell_app_update_stages_without_requesting_restart(view, monkeypatch):
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    from app.ui.views import updates as updates_view
+
+    class Worker(QObject):
+        progress = pyqtSignal(str)
+        percent = pyqtSignal(int)
+        done = pyqtSignal(str)
+        failed = pyqtSignal(str)
+
+        def __init__(self, _release):
+            super().__init__()
+
+        def start(self):
+            self.percent.emit(42)
+            self.done.emit("9")
+
+    monkeypatch.setattr(updates_view, "AppUpdateWorker", Worker)
+    monkeypatch.setattr(updates_view.selfupdate, "newest_here", lambda: "1")
+    staged, restarts, progress = [], [], []
+    monkeypatch.setattr(view, "_offer_restart", lambda: staged.append(True))
+    view.restart_requested.connect(restarts.append)
+
+    assert view.start_shell_update(
+        updates.SOURCE_APP, _available(updates.APP), lambda **change: progress.append(change),
+    )
+    assert staged == [True] and not restarts
+    assert progress == [
+        {"state": "running", "percent": 42},
+        {"state": "done", "percent": 100, "version": "9", "restartRequired": True},
+    ]

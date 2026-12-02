@@ -33,7 +33,7 @@ def valid_session_url(value: str) -> bool:
     )
 
 
-def claim(port: str, ticket: str) -> str:
+def claim(port: str, ticket: str) -> tuple[str, dict]:
     if not port.isascii() or not port.isdecimal() or not 0 < int(port) < 65536:
         raise ValueError
     if not _SESSION_KEY.fullmatch(ticket):
@@ -56,7 +56,10 @@ def claim(port: str, ticket: str) -> str:
         raise ValueError
     if urlsplit(url).netloc != f"127.0.0.1:{int(port)}":
         raise ValueError
-    return url
+    style = value.get("titlebar", {})
+    if not isinstance(style, dict):
+        raise ValueError
+    return url, style
 
 
 def smoke() -> int:
@@ -98,7 +101,7 @@ def host_status(port: int, ticket: str, event: str) -> bool:
         connection.close()
 
 
-def install_return_bar(form, surface, on_return) -> None:
+def install_return_bar(form, surface, on_return, style: dict | None = None) -> None:
     """Нативная панель остаётся вне области, которую рисует оболочка."""
     import System.Windows.Forms as forms
     from System.Drawing import (
@@ -110,6 +113,7 @@ def install_return_bar(form, surface, on_return) -> None:
         Pen,
         Point,
         PointF,
+        Rectangle,
         Region,
         Size,
         SystemColors,
@@ -141,20 +145,47 @@ def install_return_bar(form, surface, on_return) -> None:
     def pixels(value):
         return round(value * scale)
 
-    panel = forms.FlowLayoutPanel()
-    panel.Name = "shell-return-bar"
-    panel.Dock = forms.DockStyle.Top
-    panel.WrapContents = False
-    panel.BackColor = background
+    style = style or {}
+    chrome_bg = SystemColors.Window if high_contrast else header
+    chrome_fg = foreground
+    chrome_button = raised
+    radius = 8
+    if not high_contrast:
+        if "background" in style:
+            chrome_bg = ColorTranslator.FromHtml(style["background"])
+        if "foreground" in style:
+            chrome_fg = ColorTranslator.FromHtml(style["foreground"])
+        if "button" in style:
+            chrome_button = ColorTranslator.FromHtml(style["button"])
+        if "accent" in style:
+            accent = ColorTranslator.FromHtml(style["accent"])
+        radius = style.get("radius", 8)
+
+    def luminance(color):
+        channels = (color.R / 255, color.G / 255, color.B / 255)
+        return sum(
+            weight * (channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4)
+            for weight, channel in zip((0.2126, 0.7152, 0.0722), channels, strict=True)
+        )
+
+    def legible(preferred, base):
+        darker, lighter = sorted((luminance(preferred), luminance(base)))
+        if high_contrast or (lighter + 0.05) / (darker + 0.05) >= 4.5:
+            return preferred
+        return Color.Black if luminance(base) >= 0.18 else Color.White
+
+    chrome = forms.Panel()
+    chrome.Name = "shell-titlebar"
+    chrome.Dock = forms.DockStyle.Top
+    chrome.Height = pixels(38)
+    chrome.BackColor = chrome_bg
 
     action = forms.Button()
     action.Name = "shell-return"
     action.AccessibleName = "Вернуться к стандартному интерфейсу"
-    toggle = forms.Button()
-    toggle.Name = "shell-return-toggle"
-    hide = forms.Button()
-    hide.Name = "shell-return-hide"
-    hide.AccessibleName = "Скрыть панель возврата…"
+    action.AccessibleDescription = (
+        "Щёлкните правой кнопкой, чтобы скрыть значок до следующего открытия."
+    )
 
     def style_button(button):
         button.UseVisualStyleBackColor = False
@@ -167,17 +198,6 @@ def install_return_bar(form, surface, on_return) -> None:
         button.BackColor = raised if not high_contrast else fill
         button.ForeColor = foreground
 
-    for button in (action, toggle, hide):
-        style_button(button)
-        button.Margin = forms.Padding(0, 0, pixels(5), 0)
-        panel.Controls.Add(button)
-
-    tips = forms.ToolTip()
-    tips.SetToolTip(action, action.AccessibleName)
-    tips.SetToolTip(hide, hide.AccessibleName)
-    panel.Disposed += lambda *_: tips.Dispose()
-    compact = False
-
     def rounded_shape(shape, width, height, radius, inset=0):
         diameter = 2 * pixels(radius)
         right, bottom = width - 1 - inset - diameter, height - 1 - inset - diameter
@@ -187,93 +207,65 @@ def install_return_bar(form, surface, on_return) -> None:
         shape.AddArc(inset, bottom, diameter, diameter, 90, 90)
         shape.CloseFigure()
 
-    def set_button_size(button, width, height):
+    def set_button_size(button, width, height, border_radius=6):
         button.Size = Size(width, height)
-        if high_contrast:
+        if high_contrast or not border_radius:
             return
         with GraphicsPath() as shape:
-            rounded_shape(shape, width, height, 6)
+            rounded_shape(shape, width, height, border_radius)
             previous = button.Region
             button.Region = Region(shape)
             if previous is not None:
                 previous.Dispose()
 
-    def draw_outline(control, graphics, color):
+    def draw_outline(control, graphics, color, border_radius=6):
         graphics.SmoothingMode = SmoothingMode.AntiAlias
         with GraphicsPath() as outline, Pen(color, max(1, scale)) as border:
-            rounded_shape(outline, control.Width, control.Height, 6, max(1, pixels(1)))
+            inset = max(1, pixels(1))
+            if border_radius:
+                rounded_shape(outline, control.Width, control.Height, border_radius, inset)
+            else:
+                outline.AddRectangle(Rectangle(
+                    inset, inset, control.Width - 2 * inset - 1, control.Height - 2 * inset - 1,
+                ))
             graphics.DrawPath(border, outline)
 
     def paint_icon(button, event):
         graphics = event.Graphics
         graphics.SmoothingMode = SmoothingMode.AntiAlias
-        is_return = button.Name == "shell-return"
-        if not high_contrast:
-            draw_outline(button, graphics, accent if is_return else edge)
-        x = button.Width // 2 if compact or not is_return else pixels(17)
-        y = button.Height // 2
-
-        icon_scale = 0.82 * scale
+        icon_scale = 0.9 * scale
 
         def point(dx, dy):
-            return PointF(x + dx * icon_scale, y + dy * icon_scale)
+            return PointF(button.Width / 2 + dx * icon_scale, button.Height / 2 + dy * icon_scale)
 
-        with GraphicsPath() as icon, Pen(button.ForeColor, 1.5 * scale) as pen:
+        colour = foreground if high_contrast else legible(accent, button.BackColor)
+        with GraphicsPath() as icon, Pen(colour, 1.4 * scale) as pen:
             pen.StartCap = pen.EndCap = LineCap.Round
             pen.LineJoin = LineJoin.Round
-            if is_return:
-                # Chevron and curved shaft use the same rounded strokes as the window icons.
-                icon.AddLine(point(-1.5, -6), point(-6.5, -1))
-                icon.AddLine(point(-6.5, -1), point(-1.5, 4))
-                icon.StartFigure()
-                icon.AddLine(point(-6, -1), point(2.5, -1))
-                icon.AddBezier(point(2.5, -1), point(5.5, -1), point(6.5, 0.5), point(6.5, 4))
-            elif button.Name == "shell-return-toggle":
-                direction = 1 if compact else -1
-                side = -3 * direction
-                tip = 3 * direction
-                icon.AddLine(point(side, -5.5), point(tip, 0))
-                icon.AddLine(point(tip, 0), point(side, 5.5))
-            else:
-                icon.AddLine(point(-5, 0), point(5, 0))
+            icon.AddLine(point(-1.5, -6), point(-6.5, -1))
+            icon.AddLine(point(-6.5, -1), point(-1.5, 4))
+            icon.StartFigure()
+            icon.AddLine(point(-6, -1), point(2.5, -1))
+            icon.AddBezier(point(2.5, -1), point(5.5, -1), point(6.5, 0.5), point(6.5, 4))
             graphics.DrawPath(pen, icon)
 
-    for button in (action, toggle, hide):
-        button.Paint += paint_icon
+    style_button(action)
+    if not high_contrast:
+        action.BackColor = chrome_bg
+        action.FlatAppearance.MouseOverBackColor = chrome_button
+        action.FlatAppearance.MouseDownBackColor = chrome_button
+    button_height = pixels(30)
+    action.Margin = forms.Padding(pixels(4), (chrome.Height - button_height) // 2, pixels(4), 0)
+    set_button_size(action, pixels(32), button_height, radius)
+    action.Paint += paint_icon
+    tips = forms.ToolTip()
+    tips.SetToolTip(action, action.AccessibleName)
+    action.Disposed += lambda *_: tips.Dispose()
 
-    def update():
-        panel.SuspendLayout()
-        try:
-            button_height = pixels(26 if compact else 30)
-            top = pixels(3 if compact else 4)
-            panel.Padding = forms.Padding(pixels(8), top, 0, 0)
-            panel.Height = button_height + 2 * top
-            action.Text = "" if compact else "Стандартный вид"
-            action_width = button_height
-            action.Padding = forms.Padding(0)
-            if not compact:
-                action.Padding = forms.Padding(pixels(28), 0, pixels(5), 0)
-                action_width = action.GetPreferredSize(Size.Empty).Width + pixels(8)
-            set_button_size(action, action_width, button_height)
-            set_button_size(toggle, button_height, button_height)
-            set_button_size(hide, button_height, button_height)
-            hide.Visible = not compact
-            toggle.AccessibleName = "Раскрыть панель" if compact else "Свернуть панель"
-            tips.SetToolTip(toggle, toggle.AccessibleName)
-            action.Invalidate()
-            toggle.Invalidate()
-        finally:
-            panel.ResumeLayout()
-
-    def flip(*_):
-        nonlocal compact
-        compact = not compact
-        update()
-
-    def confirm_hide(*_):
-        title = "Скрыть панель возврата?"
+    def confirm_hide():
+        title = "Скрыть значок возврата?"
         instructions = (
-            "Панель появится снова при следующем открытии оболочки.\n\n"
+            "Значок появится снова при следующем открытии оболочки.\n\n"
             "Нажмите правой кнопкой по значку ZapretXmel в трее и выберите "
             "«Вернуться к стандартному интерфейсу»."
         )
@@ -369,8 +361,19 @@ def install_return_bar(form, surface, on_return) -> None:
                     dialog.ActiveControl = cancel
                     if dialog.ShowDialog(form) != forms.DialogResult.Yes:
                         return
-        panel.Hide()
+        controls = action.Parent
+        action.Hide()
+        controls.Width -= action.Width + action.Margin.Horizontal
         surface.Focus()
+
+    def hide_on_right_click(_, event):
+        if event.Button == forms.MouseButtons.Right:
+            confirm_hide()
+
+    def hide_on_menu_key(_, event):
+        if event.KeyCode == forms.Keys.Apps or (event.Shift and event.KeyCode == forms.Keys.F10):
+            event.SuppressKeyPress = True
+            confirm_hide()
 
     return_lock = Lock()
 
@@ -384,15 +387,154 @@ def install_return_bar(form, surface, on_return) -> None:
         if return_lock.acquire(blocking=False):
             Thread(target=perform_return, daemon=True).start()
 
-    toggle.Click += flip
     action.Click += request_return
-    hide.Click += confirm_hide
-    update()
-    form.Controls.Add(panel)
+    action.MouseUp += hide_on_right_click
+    action.KeyDown += hide_on_menu_key
+    install_caption_controls(form, chrome, pixels, legible(chrome_fg, chrome_bg), action)
+    form.Controls.Add(chrome)
     surface.BringToFront()
 
 
-def isolate_webview(url: str, ready: Event, failed: Event, on_return) -> None:
+def install_caption_controls(form, chrome, pixels, foreground, return_button) -> None:
+    """Создаёт оконные кнопки, сохраняя системную рамку для изменения размера."""
+    import System.Windows.Forms as forms
+    from System.Drawing import Color, Pen, Size
+    from System.Drawing.Drawing2D import SmoothingMode
+
+    controls = forms.FlowLayoutPanel()
+    controls.Name = "shell-window-controls"
+    controls.Dock = forms.DockStyle.Right
+    controls.Width = pixels(42) * 3 + return_button.Width + return_button.Margin.Horizontal
+    controls.WrapContents = False
+    controls.BackColor = chrome.BackColor
+    controls.Controls.Add(return_button)
+
+    def toggle_maximize(*_):
+        if form.WindowState == forms.FormWindowState.Maximized:
+            form.WindowState = forms.FormWindowState.Normal
+        else:
+            form.WindowState = forms.FormWindowState.Maximized
+
+    def paint_caption(button, event):
+        graphics = event.Graphics
+        graphics.SmoothingMode = SmoothingMode.AntiAlias
+        x, y = button.Width // 2, button.Height // 2
+        half = pixels(5)
+        with Pen(foreground, max(1, form.DeviceDpi / 96)) as stroke:
+            if button.Name == "shell-minimize":
+                graphics.DrawLine(stroke, x - half, y, x + half, y)
+            elif button.Name == "shell-close":
+                graphics.DrawLine(stroke, x - half, y - half, x + half, y + half)
+                graphics.DrawLine(stroke, x - half, y + half, x + half, y - half)
+            elif form.WindowState == forms.FormWindowState.Maximized:
+                offset = pixels(2)
+                graphics.DrawRectangle(stroke, x - half, y - half + offset, 2 * half - offset,
+                                       2 * half - offset)
+                graphics.DrawLine(stroke, x - half + offset, y - half, x + half, y - half)
+                graphics.DrawLine(stroke, x + half, y - half, x + half, y + half - offset)
+            else:
+                graphics.DrawRectangle(stroke, x - half, y - half, 2 * half, 2 * half)
+
+    def minimize(*_):
+        form.WindowState = forms.FormWindowState.Minimized
+
+    for name, label, clicked in (
+        ("minimize", "Свернуть окно", minimize),
+        ("maximize", "Развернуть или восстановить окно", toggle_maximize),
+        ("close", "Закрыть окно", lambda *_: form.Close()),
+    ):
+        button = forms.Button()
+        button.Name = "shell-" + name
+        button.AccessibleName = label
+        button.FlatStyle = forms.FlatStyle.Flat
+        button.FlatAppearance.BorderSize = 0
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(38, foreground)
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(65, foreground)
+        button.UseVisualStyleBackColor = False
+        button.BackColor = chrome.BackColor
+        button.Margin = forms.Padding(0)
+        button.Size = Size(pixels(42), chrome.Height)
+        button.Paint += paint_caption
+        button.Click += clicked
+        controls.Controls.Add(button)
+    form.Resize += lambda *_: controls.Invalidate(True)
+    chrome.Controls.Add(controls)
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    pointer = ctypes.c_void_p
+    user.GetWindowLongW.argtypes = [pointer, ctypes.c_int]
+    user.SetWindowLongW.argtypes = [pointer, ctypes.c_int, ctypes.c_long]
+    user.SetWindowPos.argtypes = [pointer, pointer, *([ctypes.c_int] * 4), ctypes.c_uint]
+    user.SendMessageW.argtypes = [pointer, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    user.SendMessageW.restype = ctypes.c_ssize_t
+    hwnd = int(form.Handle.ToInt64())
+    index, caption = -16, 0x00C00000  # GWL_STYLE, WS_CAPTION
+    current = user.GetWindowLongW(hwnd, index)
+    extend_titlebar_to_top(form, user, hwnd)
+    user.SetWindowLongW(hwnd, index, current & ~caption)
+    user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0037)  # SWP_FRAMECHANGED и без перемещения
+
+    def drag(_, event):
+        if event.Button == forms.MouseButtons.Left:
+            user.ReleaseCapture()
+            user.SendMessageW(hwnd, 0x00A1, 2, 0)  # WM_NCLBUTTONDOWN, HTCAPTION
+
+    chrome.MouseDown += drag
+    chrome.DoubleClick += toggle_maximize
+
+
+def extend_titlebar_to_top(form, user, hwnd: int) -> None:
+    """Отрисовывает верхнюю панель до верхней границы системной рамки."""
+    from ctypes.wintypes import RECT
+
+    controls = ctypes.WinDLL("comctl32", use_last_error=True)
+    pointer, word, long = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ssize_t
+    callback_type = ctypes.WINFUNCTYPE(long, pointer, ctypes.c_uint, word, long, word, word)
+    controls.SetWindowSubclass.argtypes = [pointer, callback_type, word, word]
+    controls.RemoveWindowSubclass.argtypes = [pointer, callback_type, word]
+    controls.DefSubclassProc.argtypes = [pointer, ctypes.c_uint, word, long]
+    controls.DefSubclassProc.restype = long
+    user.IsZoomed.argtypes = [pointer]
+    user.GetWindowRect.argtypes = [pointer, ctypes.POINTER(RECT)]
+    resize_height = 0
+
+    @callback_type
+    def adjust_top(handle, message, wparam, lparam, subclass_id, _data):
+        nonlocal resize_height
+        if message == 0x0082:  # WM_NCDESTROY
+            controls.RemoveWindowSubclass(handle, adjust_top, subclass_id)
+        if message == 0x0083 and lparam and not user.IsZoomed(handle):  # WM_NCCALCSIZE
+            # RECT — начало NCCALCSIZE_PARAMS при wParam=TRUE и весь lParam иначе.
+            rect = RECT.from_address(lparam)
+            top = rect.top
+            controls.DefSubclassProc(handle, message, wparam, lparam)
+            resize_height = max(0, rect.top - top)
+            rect.top = top
+            return 0
+        result = controls.DefSubclassProc(handle, message, wparam, lparam)
+        if message == 0x0084 and resize_height and not user.IsZoomed(handle):  # WM_NCHITTEST
+            bounds = RECT()
+            y = ctypes.c_short(lparam >> 16).value
+            if user.GetWindowRect(handle, ctypes.byref(bounds)) and (
+                bounds.top <= y < bounds.top + resize_height
+            ):
+                x = ctypes.c_short(lparam & 0xFFFF).value
+                if bounds.left <= x < bounds.left + resize_height:
+                    return 13  # HTTOPLEFT
+                if bounds.right - resize_height <= x < bounds.right:
+                    return 14  # HTTOPRIGHT
+                if bounds.left <= x < bounds.right:
+                    return 12  # HTTOP
+        return result
+
+    if controls.SetWindowSubclass(hwnd, adjust_top, 1, 0):
+        # Делегат удерживает ctypes callback до освобождения WinForms-окна.
+        form.Disposed += lambda *_: adjust_top
+
+
+def isolate_webview(
+    url: str, ready: Event, failed: Event, on_return, style: dict | None = None,
+) -> None:
     """Устанавливает ограничения до первой навигации, даже при ошибке хоста."""
     from webview.guilib import initialize
 
@@ -457,7 +599,7 @@ def isolate_webview(url: str, ready: Event, failed: Event, on_return) -> None:
             core.WebResourceRequested += resource
             core.NavigationCompleted += completed
             core.ProcessFailed += lambda *_: failed.set()
-            install_return_bar(_backend.form, sender, on_return)
+            install_return_bar(_backend.form, sender, on_return, style)
             core.Navigate(url)
         except Exception:  # noqa: BLE001 — при неполной изоляции страница не запускается
             failed.set()
@@ -500,10 +642,11 @@ def main() -> int:
         return 1
 
     ticket = ""
+    style = {}
     try:
         if len(sys.argv) == 4 and sys.argv[1] == "--session":
             ticket = sys.argv[3]
-            url = claim(sys.argv[2], sys.argv[3])
+            url, style = claim(sys.argv[2], sys.argv[3])
         elif len(sys.argv) == 1:
             url = getpass("Вставьте адрес из окна ZapretXmel и нажмите Enter: ").strip()
         else:
@@ -522,7 +665,7 @@ def main() -> int:
             if not ticket or host_status(port, ticket, "return"):
                 window.destroy()
 
-        isolate_webview(url, ready, failed, return_to_standard)
+        isolate_webview(url, ready, failed, return_to_standard, style)
         window = webview.create_window(
             "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket)
         )

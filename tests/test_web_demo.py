@@ -73,7 +73,7 @@ def test_desktop_ticket_works_only_once(demo):
     headers = {"Origin": server.origin, "Authorization": f"Bearer {server.token}"}
     assert request(server, "POST", "/api/v1/claim-session", headers) == 401
     assert claim(str(server.server_port), server.launch_ticket) == (
-        f"{server.origin}/#{server.token}"
+        f"{server.origin}/#{server.token}", {},
     )
     with pytest.raises(ValueError):
         claim(str(server.server_port), server.launch_ticket)

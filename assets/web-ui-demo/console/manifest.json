@@ -3,6 +3,7 @@
   "title": "Пульт",
   "version": "1.0.0",
   "api": 1,
+  "appCompatibility": {"minimum": "0.6.3", "testedWith": "0.6.3"},
   "files": {
     "index.html": "2507e71a538118c9e64783458996b91c3e12580aa5a731f89d5d232d57c3d4bc",
     "style.css": "cb9ff90f2b36dccfaf4bb47a1116cbc5805d66e85ad21c4a62de0b04532d9198",

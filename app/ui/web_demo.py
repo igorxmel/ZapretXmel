@@ -8,6 +8,7 @@ import secrets
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from time import monotonic
 
@@ -15,6 +16,14 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QLineEdit, QVBoxLayout
 
 from app.core import paths, strategies, ui_packages, webview_launch
+from app.ui.shell_api import (
+    LIST_LIMIT,
+    READ_ACTIONS,
+    UNGUARDED_ACTIONS,
+    WRITE_ACTIONS,
+    ApiError,
+    ShellActions,
+)
 
 log = logging.getLogger(__name__)
 API = f"/api/v{ui_packages.API_VERSION}"
@@ -25,12 +34,8 @@ CSP = (
 )
 
 
-class ApiError(Exception):
-    """Ошибку команды можно показать в оболочке."""
-
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
+API_GET = {"state", "strategies", "preferences", *READ_ACTIONS}
+API_POST = {"select-strategy", "set-bypass", "set-proxy", *WRITE_ACTIONS}
 
 
 class UiApi(QObject):
@@ -41,6 +46,8 @@ class UiApi(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        self.actions = ShellActions(window)
+        self.closed = False
         self.requested.connect(self._dispatch)
 
     def call(self, action: str, payload: dict) -> dict:
@@ -57,6 +64,8 @@ class UiApi(QObject):
         if not result.set_running_or_notify_cancel():
             return
         try:
+            if self.closed:
+                raise ApiError(409, "Сеанс оболочки завершён.")
             result.set_result(self.execute(action, payload))
         except Exception as error:  # noqa: BLE001 — отдаём ошибку HTTP-потоку
             result.set_exception(error)
@@ -64,7 +73,14 @@ class UiApi(QObject):
     def execute(self, action: str, payload: dict) -> dict:
         controller = self.window.controller
         state = controller.status
-        idle = self.window._program_idle() and not controller.picking
+        idle = (
+            self.window._program_idle() and not controller.picking
+            and not self.actions.operation_busy
+        )
+        if action in READ_ACTIONS:
+            return READ_ACTIONS[action](self.actions, payload)
+        if action in UNGUARDED_ACTIONS:
+            return WRITE_ACTIONS[action](self.actions, payload)
         if action == "state":
             return {
                 "api": ui_packages.API_VERSION,
@@ -87,6 +103,8 @@ class UiApi(QObject):
             return {"theme": settings.theme, "compactMode": settings.compact_mode}
         if not idle:
             raise ApiError(409, "Дождитесь окончания текущей операции.")
+        if action in WRITE_ACTIONS:
+            return WRITE_ACTIONS[action](self.actions, payload)
         if action == "select-strategy":
             name = payload.get("name")
             if not isinstance(name, str) or not any(
@@ -121,8 +139,10 @@ class UiApi(QObject):
 class DemoServer(HTTPServer):
     """Сервер одного сеанса, доступный через IPv4 loopback."""
 
-    def __init__(self, routes: dict[str, tuple[str, bytes]], call: Callable[[str, dict], dict]):
+    def __init__(self, routes: dict[str, tuple[str, bytes]], call: Callable[[str, dict], dict],
+                 titlebar: dict[str, str | int] | None = None):
         self.routes = routes
+        self.titlebar = titlebar or {}
         self.call = call
         self.token = secrets.token_urlsafe(32)
         self.claimed = False
@@ -209,7 +229,7 @@ class DemoRequest(BaseHTTPRequestHandler):
         if self.path in self.server.routes:
             mime, body = self.server.routes[self.path]
             self._send(200, mime, body)
-        elif self.path in {f"{API}/state", f"{API}/strategies", f"{API}/preferences"}:
+        elif self.path.startswith(f"{API}/") and self.path[len(API) + 1:] in API_GET:
             if self._authorized():
                 self._call(self.path.rsplit("/", 1)[1], {})
         else:
@@ -226,22 +246,31 @@ class DemoRequest(BaseHTTPRequestHandler):
             return
         if not self._authorized():
             return
-        if self.path not in {
-            f"{API}/select-strategy", f"{API}/set-bypass", f"{API}/set-proxy",
-        }:
+        action = self.path[len(API) + 1:]
+        if not self.path.startswith(f"{API}/") or action not in API_POST:
+            # A bounded, authenticated body must be drained before closing the socket.
+            # Otherwise Winsock may reset the connection before the client reads the 404.
+            with suppress(ValueError, OSError):
+                length = int(self.headers.get("Content-Length", "0"))
+                if 0 < length <= 4096:
+                    self.rfile.read(length)
             self._json(404, {"error": "Команда отсутствует."})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get_content_type() != "application/json" or not 0 < length <= 4096:
+            limit = LIST_LIMIT if action in {"save-list", "parse-list", "save-profile"} else 4096
+            if not 0 < length <= limit:
                 raise ValueError
-            payload = json.loads(self.rfile.read(length))
+            raw = self.rfile.read(length)
+            if self.headers.get_content_type() != "application/json" or len(raw) != length:
+                raise ValueError
+            payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise ValueError
         except (ValueError, OSError):
-            self._json(400, {"error": "Ожидается JSON-объект до 4096 байт."})
+            self._json(400, {"error": "Ожидается JSON-объект допустимого размера."})
         else:
-            self._call(self.path.rsplit("/", 1)[1], payload)
+            self._call(action, payload)
 
 
     def _host_status(self) -> None:
@@ -266,7 +295,10 @@ class DemoRequest(BaseHTTPRequestHandler):
             and secrets.compare_digest(header, expected)
         ):
             self.server.claimed = True
-            self._json(200, {"url": f"{self.server.origin}/#{self.server.token}"})
+            self._json(200, {
+                "url": f"{self.server.origin}/#{self.server.token}",
+                "titlebar": self.server.titlebar,
+            })
         else:
             self._json(401, {"error": "Одноразовый ключ уже использован или истёк."})
 
@@ -292,6 +324,7 @@ def start_demo(
     app, window, *, routes=None, open_webview: bool = False,
     automatic: bool = False, on_ready: Callable[[], None] | None = None,
     package_name: str = "console", preview: bool = False,
+    titlebar: dict[str, str | int] | None = None,
 ) -> bool:
     def report_error(message: str) -> None:
         if automatic:
@@ -302,17 +335,17 @@ def start_demo(
 
             dialogs.tell(window, "Оболочки сообщества", message)
 
-    api = getattr(window, "_web_ui_api", None)
-    if api is None:
-        api = window._web_ui_api = UiApi(window)
+    api = UiApi(window)
     try:
         if routes is None:
             routes = ui_packages.load_package(paths.assets_dir() / "web-ui-demo", package_name)
-        server = DemoServer(routes, api.call)
+        server = DemoServer(routes, api.call, titlebar)
     except ui_packages.PackageError as error:
+        api.deleteLater()
         report_error(str(error))
         return False
     except OSError:
+        api.deleteLater()
         report_error("Не удалось открыть локальный канал.")
         return False
 
@@ -346,7 +379,12 @@ def start_demo(
     waiting = open_webview and webview_launch.launch(server.server_port, server.launch_ticket)
 
     def stop_session():
+        if api.closed:
+            return
         server.revoked.set()
+        api.closed = True
+        api.actions.close()
+        api.deleteLater()
         app.aboutToQuit.disconnect(stop_session)
         window._web_ui_session = None
         window._web_ui_desktop = False

@@ -911,11 +911,12 @@ class MainWindow(FramelessWindow):
         """
         return (
             not self.isVisible()
+            and not getattr(self, "_web_ui_active", False)
             and self._program_idle()
             and not self.controller._alive_profiles()
         )
 
-    def _restart_after_update(self, version: str) -> None:
+    def _restart_after_update(self, version: str) -> bool:
         """Перезапуск по кнопке: окно на месте, обход и прокси — как были."""
         extra = self._resume_flags()
         log.info("Перезапускаюсь в версию %s (%s)", version, " ".join(extra))
@@ -923,8 +924,9 @@ class MainWindow(FramelessWindow):
             selfupdate.restart(extra)
         except selfupdate.SelfUpdateError as error:
             self.views["updates"].restart_failed(str(error))
-            return
+            return False
         self.quit()
+        return True
 
     def _resume_flags(self) -> list[str]:
         """Что новому экземпляру поднять заново."""
