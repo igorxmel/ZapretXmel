@@ -45,6 +45,7 @@ from app.core.diagnostics import secrets as diagnostic_secrets
 from app.core.updater import install, selfupdate
 from app.ui import dialogs, fonts, motion, polish
 from app.ui.theme import use_theme
+from app.ui.update_service import UpdatePolicy, UpdateState
 from app.ui.views.settings import SCALES, TRAY_STYLES
 
 NATIVE_SECTIONS = (
@@ -332,16 +333,16 @@ class ShellActions:
         return {"accepted": True}
 
     def updates(self, _payload: dict) -> dict:
-        task = self.window._updates_task
-        return {"checking": task is not None and task.isRunning(),
+        service = self.controller.update_service
+        return {"checking": service.checking,
                 "stagedVersion": selfupdate.staged_version(), "updates": [
             {"component": item.what, "source": item.source,
              "current": item.current, "latest": item.latest}
-            for item in self.window._found_updates
+            for item in service.available
         ]}
 
     def check_updates(self, _payload: dict) -> dict:
-        self.window._check_updates_manually()
+        self.controller.update_service.check_all()
         return {"accepted": True}
 
     def app_settings(self, _payload: dict) -> dict:
@@ -844,11 +845,11 @@ class ShellActions:
         return self._begin_operation("export-diagnostics", export)
 
     def maintenance(self, _payload: dict) -> dict:
-        settings = self.controller.settings
+        policy = self.controller.update_service.policy
         ip_list = ipset.describe_list()
         return {
-            "autoUpdate": settings.auto_update, "testingBuilds": settings.testing_builds,
-            "ignoredUpdates": list(settings.ignored_updates),
+            "autoUpdate": policy.auto, "testingBuilds": policy.testing,
+            "ignoredUpdates": list(policy.ignored),
             "coreBackups": [
                 {"id": item.path.name, "version": item.version,
                  "createdAt": item.created_at.isoformat()}
@@ -861,18 +862,18 @@ class ShellActions:
         }
 
     def set_update_policy(self, payload: dict) -> dict:
-        settings = self.controller.settings
-        auto = payload.get("autoUpdate", settings.auto_update)
-        testing = payload.get("testingBuilds", settings.testing_builds)
-        ignored = payload.get("ignoredUpdates", settings.ignored_updates)
+        service = self.controller.update_service
+        policy = service.policy
+        auto = payload.get("autoUpdate", policy.auto)
+        testing = payload.get("testingBuilds", policy.testing)
+        ignored = payload.get("ignoredUpdates", list(policy.ignored))
         if (type(auto) is not bool or type(testing) is not bool or not isinstance(ignored, list)
                 or any(item not in app_updates.ALL_SOURCES for item in ignored)):
             raise ApiError(400, "Недопустимые параметры обновления.")
 
         def change(ensure_current, _notify):
-            enabling = (auto and not settings.auto_update) or (
-                testing and not settings.testing_builds
-            )
+            current = service.policy
+            enabling = (auto and not current.auto) or (testing and not current.testing)
             if enabling and not dialogs.confirm(
                 None, "Политика обновлений", "Применить новые параметры обновления?",
                 "Автообновление может ставить релизы без вопросов. Тестовые сборки "
@@ -881,18 +882,7 @@ class ShellActions:
             ):
                 return {"state": "cancelled"}
             ensure_current()
-            old = settings.auto_update, settings.testing_builds, settings.ignored_updates
-            settings.auto_update, settings.testing_builds = auto, testing
-            settings.ignored_updates = list(dict.fromkeys(ignored))
-            try:
-                settings.save()
-            except OSError:
-                settings.auto_update, settings.testing_builds, settings.ignored_updates = old
-                raise
-            view = self.window.views["updates"]
-            view.reload()
-            view.ignored_changed.emit()
-            view.update_policy_changed.emit()
+            service.set_policy(UpdatePolicy(auto, testing, tuple(ignored)))
             return {"state": "done"}
 
         return self._begin_operation("update-policy", change)
@@ -1499,8 +1489,10 @@ class ShellActions:
             not selfupdate.is_frozen() or paths.is_scoop()
         ):
             raise ApiError(409, "Эта сборка обновляется вне программы.")
-        available = next((item for item in self.window._found_updates
-                          if item.source == component and item.release is not None), None)
+        available = next((
+            item for item in self.controller.update_service.available
+            if item.source == component and item.release is not None
+        ), None)
         if available is None:
             status = self.controller.status
             missing = (
@@ -1519,9 +1511,24 @@ class ShellActions:
             ):
                 return {"state": "cancelled"}
             ensure_current()
-            view = self.window.views["updates"]
-            notify(state="running", percent=0)
-            if not view.start_shell_update(component, available, notify):
+            def observe(state: UpdateState):
+                if state.phase in ("starting", "running"):
+                    notify(state="running", percent=state.percent)
+                elif state.phase == "done":
+                    notify(
+                        state="done", percent=state.percent, version=state.version,
+                        restartRequired=component == app_updates.SOURCE_APP,
+                    )
+                else:
+                    notify(
+                        state="failed",
+                        error="Не удалось установить обновление. Подробности в журнале.",
+                    )
+
+            release = available.release if available is not None else None
+            if not self.controller.update_service.start(
+                component, release, origin="shell", observe=observe,
+            ):
                 raise ApiError(409, "Обновление сейчас недоступно.")
             return None
 

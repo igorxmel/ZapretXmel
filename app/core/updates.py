@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.core import coreinfo, telegram
@@ -130,7 +131,7 @@ def news(found: list[Available], known: list[Available]) -> list[Available]:
     return [item for item in found if (item.what, item.latest) not in seen]
 
 
-def without_ignored(found: list[Available], ignored: list[str]) -> list[Available]:
+def without_ignored(found: list[Available], ignored: Sequence[str]) -> list[Available]:
     """То, о чём человек не просил молчать.
 
     Отмеченное галочкой пропадает только из напоминаний. В разделе обновлений
@@ -140,13 +141,13 @@ def without_ignored(found: list[Available], ignored: list[str]) -> list[Availabl
     return [item for item in found if item.source not in ignored]
 
 
-def everything_ignored(ignored: list[str]) -> bool:
+def everything_ignored(ignored: Sequence[str]) -> bool:
     """Правда, если напоминать не надо ни о чём: тогда и спрашивать GitHub незачем."""
     return all(source in ignored for source in ALL_SOURCES)
 
 
 def auto_candidates(
-    found: list[Available], ignored: list[str], skip: set[tuple[str, str]]
+    found: list[Available], ignored: Sequence[str], skip: set[tuple[str, str]]
 ) -> list[Available]:
     """Что поставить самим, по порядку.
 

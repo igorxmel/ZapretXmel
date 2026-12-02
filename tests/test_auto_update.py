@@ -116,7 +116,7 @@ def test_accepted_warning_turns_auto_update_on(
     asked = []
     monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: asked.append(kwargs) or True)
     changed = []
-    view.update_policy_changed.connect(lambda: changed.append(True))
+    view.controller.update_service.policy_changed.connect(lambda *_args: changed.append(True))
 
     view._toggle_auto(True)
 
@@ -224,7 +224,7 @@ def test_nothing_starts_while_busy(window, monkeypatch: pytest.MonkeyPatch) -> N
     """Обновление ядра выключает обход — посреди подбора это обрывает работу."""
     started = []
     monkeypatch.setattr(window.views["updates"], "auto_install", started.append)
-    window._found_updates = [CORE]
+    window.controller.update_service.available = [CORE]
     window._busy_sections["autopick"] = "Подбор стратегии"
 
     window._auto_update()
@@ -237,7 +237,7 @@ def test_idle_program_installs_first_candidate(window, monkeypatch: pytest.Monke
     monkeypatch.setattr(
         window.views["updates"], "auto_install", lambda item: started.append(item) or True
     )
-    window._found_updates = [APP, CORE, PROXY]
+    window.controller.update_service.available = [APP, CORE, PROXY]
 
     window._auto_update()
 
@@ -248,7 +248,7 @@ def test_switched_off_does_nothing(window, monkeypatch: pytest.MonkeyPatch) -> N
     started = []
     monkeypatch.setattr(window.views["updates"], "auto_install", started.append)
     window.settings.auto_update = False
-    window._found_updates = [CORE]
+    window.controller.update_service.available = [CORE]
 
     window._auto_update()
 
@@ -274,12 +274,12 @@ def test_staged_program_is_not_offered_again(window, monkeypatch: pytest.MonkeyP
     """Новая сборка уже на месте, ждёт запуска — звать на неё снова незачем."""
     window.show()
     monkeypatch.setattr(window, "_notify", lambda text: None)
-    window._found_updates = [APP]
+    window.controller.update_service.available = [APP]
     window._auto_installed(updates.APP, "9")
 
-    window._updates_found([APP, CORE])
+    window.controller.update_service.set_available([APP, CORE])
 
-    assert [item.what for item in window._found_updates] == [updates.CORE]
+    assert [item.what for item in window.controller.update_service.available] == [updates.CORE]
 
 
 def test_hidden_window_restarts_into_tray(window, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -297,8 +297,9 @@ def test_hidden_window_restarts_into_tray(window, monkeypatch: pytest.MonkeyPatc
 
 def test_failure_is_not_retried(window, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window, "_notify", lambda text: None)
-    window._found_updates = [CORE]
+    window.controller.update_service.available = [CORE]
 
     window._auto_failed(updates.CORE, "нет сети")
 
-    assert updates.auto_candidates(window._found_updates, [], window._auto_done) == []
+    available = window.controller.update_service.available
+    assert updates.auto_candidates(available, [], window._auto_done) == []

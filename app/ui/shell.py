@@ -45,7 +45,6 @@ from app.ui.views.telegram import TelegramView
 from app.ui.views.updates import UpdatesView
 from app.ui.views.welcome import WelcomeWindow
 from app.ui.widgets import NAV_MARK_WIDTH, Sidebar, banner_pixmap, spinner_icon
-from app.ui.workers import Task
 
 log = logging.getLogger(__name__)
 
@@ -108,19 +107,12 @@ class MainWindow(FramelessWindow):
         self.settings = settings
         self.controller = Controller(settings, self)
         self._quitting = False
-        self._updates_task: Task | None = None
         self._updates_manual = False
         # Перепроверка после установки: снимает поставленное, но не шумит.
         self._updates_quiet = False
-        # Последняя находка: её отдают экранам, чтобы те не спрашивали
-        # GitHub о том же самом второй раз.
-        self._found_updates: list = []
         # Автообновление: что уже поставлено или не встало за этот запуск
         # («что», версия) — второй раз за то же не берёмся.
         self._auto_done: set[tuple[str, str]] = set()
-        # Версия программы, которая уже стоит на месте старой и ждёт запуска.
-        # Работающий экземпляр всё ещё старый, и проверка находила её снова.
-        self._staged_app = ""
         # Окно «Что нового» отложено до первого показа окна: после тихого
         # перезапуска в трей оно всплыло бы само, а обещали молчать.
         self._whats_new_pending = False
@@ -481,8 +473,10 @@ class MainWindow(FramelessWindow):
         self.views["updates"].whats_new_requested.connect(self._open_whats_new)
         self.views["updates"].something_updated.connect(self._recheck_after_install)
         self.views["telegram"].something_updated.connect(self._recheck_after_install)
-        self.views["updates"].ignored_changed.connect(self._show_reminder)
-        self.views["updates"].update_policy_changed.connect(self._recheck_after_install)
+        service = self.controller.update_service
+        service.policy_changed.connect(self._update_policy_changed)
+        service.available_changed.connect(self._updates_found)
+        service.check_failed.connect(self._updates_failed)
         self.views["updates"].auto_installed.connect(self._auto_installed)
         self.views["updates"].auto_failed.connect(self._auto_failed)
         self.views["updates"].restart_requested.connect(self._restart_after_update)
@@ -541,8 +535,9 @@ class MainWindow(FramelessWindow):
         # Проверка уже сходила на GitHub — незачем просить человека нажать
         # «Проверить» ради того же ответа. `reload` выше сбрасывает кнопки,
         # поэтому находку отдаём после него.
-        if self._found_updates and (show := getattr(view, "show_known_updates", None)):
-            show(self._found_updates)
+        available = self.controller.update_service.available
+        if available and (show := getattr(view, "show_known_updates", None)):
+            show(available)
 
     # --- долгая работа в разделах ----------------------------------------
 
@@ -741,18 +736,18 @@ class MainWindow(FramelessWindow):
         # Отдельной галочки «проверять» нет: если не напоминать ни о чём, то и
         # на GitHub без спроса не ходим. Так программа молчит в сети для тех,
         # кому это важно, а прежняя галочка в настройках не нужна.
-        if updates.everything_ignored(self.settings.ignored_updates):
+        if updates.everything_ignored(self.controller.update_service.policy.ignored):
             return
         self._start_update_check()
 
     def _start_update_check(self) -> None:
-        if self._updates_task is not None and self._updates_task.isRunning():
-            return
+        self.controller.update_service.check_all()
 
-        self._updates_task = Task(updates.check_all, self.settings.testing_builds)
-        self._updates_task.done.connect(self._updates_found)
-        self._updates_task.failed.connect(self._updates_failed)
-        self._updates_task.start()
+    def _update_policy_changed(self, previous, current) -> None:
+        if previous.ignored != current.ignored:
+            self._show_reminder()
+        if (previous.auto, previous.testing) != (current.auto, current.testing):
+            self._recheck_after_install()
 
     def _recheck_after_install(self) -> None:
         """Перепроверяет обновления после установки чего-то из них.
@@ -770,18 +765,11 @@ class MainWindow(FramelessWindow):
             self._updates_manual = False
             self._show_toast(f"Не удалось проверить: {message}", COLORS["danger"])
 
-    def _updates_found(self, found: list) -> None:
-        # Звать обновиться на то, что уже поставлено и ждёт запуска, — врать.
-        found = [
-            item
-            for item in found
-            if not (item.what == updates.APP and item.latest == self._staged_app)
-        ]
+    def _updates_found(self, previous: list, found: list) -> None:
         manual, self._updates_manual = self._updates_manual, False
         quiet, self._updates_quiet = self._updates_quiet, False
-        ignored = self.settings.ignored_updates
-        fresh = updates.without_ignored(updates.news(found, self._found_updates), ignored)
-        self._found_updates = found
+        ignored = self.controller.update_service.policy.ignored
+        fresh = updates.without_ignored(updates.news(found, previous), ignored)
 
         self.views["updates"].set_pending(found)
         shown = self._show_reminder()
@@ -825,7 +813,10 @@ class MainWindow(FramelessWindow):
         перезапустить её. Посреди подбора стратегии это обрывает работу, ради
         которой человек ждал несколько минут.
         """
-        return not self._busy_sections and not self.controller._busy
+        return (
+            not self._busy_sections and not self.controller._busy
+            and not self.controller.update_service.busy()
+        )
 
     def _auto_update(self) -> None:
         """Ставит следующую находку, если автообновление включено.
@@ -833,11 +824,13 @@ class MainWindow(FramelessWindow):
         По одной за раз: окончание установки ядра или прокси само запускает
         перепроверку, а она приводит сюда за следующей.
         """
-        if not self.settings.auto_update:
+        if not self.controller.update_service.policy.auto:
             return
 
         due = updates.auto_candidates(
-            self._found_updates, self.settings.ignored_updates, self._auto_done
+            self.controller.update_service.available,
+            self.controller.update_service.policy.ignored,
+            self._auto_done,
         )
         if not due:
             return
@@ -869,7 +862,7 @@ class MainWindow(FramelessWindow):
             )
             return
 
-        self._staged_app = version
+        self.controller.update_service.staged_app = version
         self._show_reminder_without_app()
 
         # Новая сборка уже на месте старой. Работающий экземпляр остаётся
@@ -885,17 +878,17 @@ class MainWindow(FramelessWindow):
 
     def _show_reminder_without_app(self) -> None:
         """Снимает напоминание о программе, которая уже поставлена."""
-        self._found_updates = [
-            item for item in self._found_updates if item.what != updates.APP
+        self.controller.update_service.available = [
+            item for item in self.controller.update_service.available if item.what != updates.APP
         ]
-        self.views["updates"].set_pending(self._found_updates)
+        self.views["updates"].set_pending(self.controller.update_service.available)
         self._show_reminder()
 
     def _auto_failed(self, what: str, message: str) -> None:
         # Неудачную версию за этот запуск больше не берём: иначе та же ошибка
         # повторялась бы каждые пять минут.
         failed = next(
-            (item for item in self._found_updates if item.what == what), None
+            (item for item in self.controller.update_service.available if item.what == what), None
         )
         if failed is not None:
             self._auto_done.add((what, failed.latest))
@@ -970,7 +963,8 @@ class MainWindow(FramelessWindow):
         Галочку можно переключить и между проверками, поэтому ни GitHub, ни
         уведомление здесь не нужны.
         """
-        shown = updates.without_ignored(self._found_updates, self.settings.ignored_updates)
+        service = self.controller.update_service
+        shown = updates.without_ignored(service.available, service.policy.ignored)
 
         # Тревогу сторожа отметка об обновлении не перебивает — об этом
         # заботится сам трей. Здесь важно, что пустая проверка её снимает:

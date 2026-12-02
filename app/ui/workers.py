@@ -201,17 +201,21 @@ class CoreUpdateWorker(QThread):
     done = pyqtSignal(str)
     failed = pyqtSignal(str)
 
-    def __init__(self, release: github.Release, destination: Path):
+    def __init__(self, release: github.Release | None, destination: Path):
         super().__init__()
         self._release = release
         self._destination = destination
 
     def run(self) -> None:
         try:
-            asset = self._release.zip_asset()
+            release = self._release
+            if release is None:
+                self.progress.emit("Спрашиваю GitHub о последнем релизе…")
+                release = github.latest_release()
+            asset = release.zip_asset()
             if asset is None:
                 raise install.InstallError(
-                    f"в релизе {self._release.tag} нет архива сборки"
+                    f"в релизе {release.tag} нет архива сборки"
                 )
 
             self.progress.emit(f"Скачиваю {asset.name}…")

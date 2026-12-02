@@ -33,6 +33,7 @@ from app.core.config import Settings
 from app.core.diagnostics import vpn
 from app.core.telegram import TelegramProxy
 from app.core.winws import WinwsProcess
+from app.ui.update_service import UpdateService
 from app.ui.workers import Task
 
 log = logging.getLogger(__name__)
@@ -124,6 +125,7 @@ class Controller(QObject):
     def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
         self.settings = settings
+        self.update_service = UpdateService(self)
         self.status = Status()
         self._process: WinwsProcess | None = None
         # Профиль приложения поднимается отдельным экземпляром winws: так

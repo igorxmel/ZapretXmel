@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PyQt6.QtCore import QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QFont, QFontMetrics
 from PyQt6.QtWidgets import (
@@ -22,8 +24,9 @@ from app.core.updater import github, install, selfupdate
 from app.ui import dialogs
 from app.ui.controller import Controller
 from app.ui.theme.tokens import COLORS, SPACE
+from app.ui.update_service import UpdatePolicy, UpdateState
 from app.ui.widgets import Card, KeyValueRow, ShineProgressBar, set_markdown, view_header
-from app.ui.workers import AppUpdateWorker, CoreUpdateWorker, Task, TelegramInstallWorker
+from app.ui.workers import Task
 
 # Источники обновлений в общей карточке.
 CORE = updates.SOURCE_CORE
@@ -62,10 +65,6 @@ class UpdatesView(QWidget):
     busy_changed = pyqtSignal(bool)
     # Что-то поставлено — полоса вверху окна о нём больше не актуальна.
     something_updated = pyqtSignal()
-    # Галочку «не напоминать» переключили: напоминания надо пересобрать.
-    ignored_changed = pyqtSignal()
-    # Тестовые сборки или автообновление включили: стоит спросить GitHub заново.
-    update_policy_changed = pyqtSignal()
     # Автообновление: что поставилось («что», версия) и что не встало («что», причина).
     auto_installed = pyqtSignal(str, str)
     auto_failed = pyqtSignal(str, str)
@@ -75,19 +74,16 @@ class UpdatesView(QWidget):
     def __init__(self, controller: Controller, parent: QWidget | None = None):
         super().__init__(parent)
         self.controller = controller
+        self.controller.update_service.changed.connect(self._update_state_changed)
+        self.controller.update_service.policy_changed.connect(self._reflect_policy)
         self._latest: github.Release | None = None
-        self._worker: CoreUpdateWorker | None = None
         self._task: Task | None = None
         self._install_after_check = False
-        self._app_worker: AppUpdateWorker | None = None
-        self._proxy_worker: TelegramInstallWorker | None = None
-        self._proxy_task: Task | None = None
         self._source = CORE
         self._known: dict[str, updates.Available] = {}
         # Что сейчас ставится само, без нажатия: о конце такой установки
         # говорит уже окно, а не строка состояния в разделе.
         self._auto = ""
-        self._shell_update = None
         # Было ли включено то, что установка выключает: обход для ядра, прокси
         # для самого прокси. Сами поставили — сами и включим обратно.
         self._auto_resume = False
@@ -207,10 +203,8 @@ class UpdatesView(QWidget):
             self._testing.setChecked(False)
             return
 
-        settings = self.controller.settings
-        settings.testing_builds = wanted
-        settings.save()
-        self.update_policy_changed.emit()
+        service = self.controller.update_service
+        self._save_policy(replace(service.policy, testing=wanted))
 
     def _toggle_auto(self, wanted: bool) -> None:
         """Автообновление включается только после явного предупреждения.
@@ -236,14 +230,27 @@ class UpdatesView(QWidget):
             self._auto_box.setChecked(False)
             return
 
-        settings = self.controller.settings
-        settings.auto_update = wanted
-        settings.save()
-        self.update_policy_changed.emit()
+        service = self.controller.update_service
+        self._save_policy(replace(service.policy, auto=wanted))
+
+    def _save_policy(self, policy: UpdatePolicy) -> None:
+        service = self.controller.update_service
+        try:
+            service.set_policy(policy)
+        except OSError:
+            self._reflect_policy(policy, service.policy)
+            self.controller.error.emit("Не удалось сохранить политику обновлений.")
+
+    def _reflect_policy(self, _previous: UpdatePolicy, current: UpdatePolicy) -> None:
+        self._testing.setChecked(current.testing)
+        self._auto_box.setChecked(current.auto)
+        self._app_ignore.setChecked(updates.SOURCE_APP in current.ignored)
+        self._source_ignore.setChecked(self._source in current.ignored)
+        self._mark_chips()
 
     def auto_busy(self) -> bool:
         """Идёт ли сейчас любая установка из этого раздела."""
-        return self._app_busy() or self._card_busy() or self._shell_update is not None
+        return self.controller.update_service.busy()
 
     def auto_install(self, item: updates.Available) -> bool:
         """Ставит найденное без нажатия. False — сейчас не получилось начать.
@@ -288,7 +295,7 @@ class UpdatesView(QWidget):
 
     def _app_busy(self) -> bool:
         """Правда, если обновление уже идёт."""
-        return self._app_worker is not None and self._app_worker.isRunning()
+        return self.controller.update_service.busy(updates.SOURCE_APP)
 
     def _check_app(self) -> None:
         # Пока идёт загрузка, проверять нечего: повторное нажатие включало
@@ -314,10 +321,9 @@ class UpdatesView(QWidget):
 
         self._app_check.setEnabled(False)
         self._app_say("Смотрю релизы программы…")
-        self._task = Task(selfupdate.check, testing=self.controller.settings.testing_builds)
-        self._task.done.connect(self._app_checked)
-        self._task.failed.connect(self._app_failed)
-        self._task.start()
+        self.controller.update_service.check_component(
+            updates.SOURCE_APP, self._app_checked, self._app_failed,
+        )
 
     def _app_checked(self, release) -> None:
         self._app_check.setEnabled(True)
@@ -347,32 +353,54 @@ class UpdatesView(QWidget):
         self._app_install.setText("Перезапустить")
         self._app_install.setEnabled(True)
 
-    def _update_app(self, *, stage_only: bool = False) -> None:
+    def _update_app(self) -> None:
         release = getattr(self, "_new_app", None)
-        if (
-            not stage_only and release is None
-            and self._auto != updates.APP and selfupdate.staged_version()
-        ):
+        if release is None and self._auto != updates.APP and selfupdate.staged_version():
             self._app_updated(selfupdate.staged_version())
             return
-        if release is None or self._app_busy():
+        if release is not None:
+            self.controller.update_service.start(updates.SOURCE_APP, release)
+
+    def _update_state_changed(self, state: UpdateState) -> None:
+        if state.origin == "telegram":
             return
 
-        self._app_install.setEnabled(False)
-        self._app_check.setEnabled(False)
-        self._app_progress.setValue(0)
-        self._app_progress.show()
-
-        self.busy_changed.emit(True)
-        self._app_worker = AppUpdateWorker(release)
-        self._app_worker.progress.connect(self._app_say)
-        self._app_worker.percent.connect(self._app_progress.setValue)
-        self._app_worker.done.connect(
-            self._shell_app_staged if stage_only else self._app_updated,
-        )
-        self._track_shell_update(updates.SOURCE_APP, self._app_worker)
-        self._app_worker.failed.connect(self._app_failed)
-        self._app_worker.start()
+        app = state.source == updates.SOURCE_APP
+        progress = self._app_progress if app else self._progress
+        if state.phase == "starting":
+            install_button = self._app_install if app else self._install_button
+            check_button = self._app_check if app else self._check_button
+            install_button.setEnabled(False)
+            check_button.setEnabled(False)
+            progress.setValue(0)
+            progress.show()
+            if state.source == PROXY:
+                self._status.setStyleSheet(f"color: {COLORS['text_muted']};")
+                self._status.setText("Спрашиваю GitHub о последнем релизе прокси…")
+            self.busy_changed.emit(True)
+        elif state.phase == "running":
+            progress.setValue(state.percent)
+            if state.message:
+                if app:
+                    self._app_say(state.message)
+                else:
+                    self._status.setText(state.message)
+        elif state.phase == "done":
+            if app:
+                if state.origin == "shell":
+                    self._shell_app_staged(state.version)
+                else:
+                    self._app_updated(state.version)
+            elif state.source == CORE:
+                self._installed(state.version)
+            else:
+                self._proxy_updated(state.version)
+        elif app:
+            self._app_failed(state.message)
+        elif state.source == CORE:
+            self._fail(state.message)
+        else:
+            self._proxy_failed(state.message)
 
     def _shell_app_staged(self, _version: str) -> None:
         self.busy_changed.emit(False)
@@ -543,15 +571,13 @@ class UpdatesView(QWidget):
     # --- что напоминать ---------------------------------------------------
 
     def _ignored(self, source: str) -> bool:
-        return source in self.controller.settings.ignored_updates
+        return source in self.controller.update_service.policy.ignored
 
     def _set_ignored(self, source: str, ignored: bool) -> None:
-        settings = self.controller.settings
-        rest = [item for item in settings.ignored_updates if item != source]
-        settings.ignored_updates = [*rest, source] if ignored else rest
-        settings.save()
-        self._mark_chips()
-        self.ignored_changed.emit()
+        service = self.controller.update_service
+        policy = service.policy
+        rest = tuple(item for item in policy.ignored if item != source)
+        self._save_policy(replace(policy, ignored=(*rest, source) if ignored else rest))
 
     def _mark_chips(self) -> None:
         """Подсвечивает то, что устарело, кроме отмеченного галочкой."""
@@ -562,10 +588,8 @@ class UpdatesView(QWidget):
             button.style().polish(button)
 
     def _card_busy(self) -> bool:
-        return any(
-            worker is not None and worker.isRunning()
-            for worker in (self._worker, self._proxy_worker)
-        )
+        service = self.controller.update_service
+        return service.busy(CORE) or service.busy(PROXY)
 
     def _show_known_for_card(self) -> None:
         """Показывает находку выбранного источника, не спрашивая GitHub снова."""
@@ -592,17 +616,16 @@ class UpdatesView(QWidget):
 
     def _check_proxy(self) -> None:
         """Спрашивает GitHub о последнем релизе прокси."""
-        if self._proxy_worker is not None and self._proxy_worker.isRunning():
+        if self.controller.update_service.busy(PROXY):
             return
 
         self._check_button.setEnabled(False)
         self._status.setStyleSheet(f"color: {COLORS['text_muted']};")
         self._status.setText("Смотрю релизы прокси…")
 
-        self._proxy_task = Task(telegram.latest_release)
-        self._proxy_task.done.connect(self._show_proxy_release)
-        self._proxy_task.failed.connect(self._proxy_failed)
-        self._proxy_task.start()
+        self.controller.update_service.check_component(
+            PROXY, self._show_proxy_release, self._proxy_failed,
+        )
 
     def _show_proxy_release(self, release) -> None:
         self._check_button.setEnabled(True)
@@ -750,46 +773,6 @@ class UpdatesView(QWidget):
 
         self._show_known_for_card()
 
-    def start_shell_update(
-        self, component: str, available: updates.Available | None, notify,
-    ) -> bool:
-        if self.auto_busy() or (available is not None and available.release is None):
-            return False
-        if component == updates.SOURCE_APP and (
-            available is None or not github.is_newer(available.latest, selfupdate.newest_here())
-        ):
-            return False
-        self._shell_update = (component, notify)
-        if component == updates.SOURCE_APP and available is not None:
-            self._new_app = available.release
-            self._update_app(stage_only=True)
-        elif component == updates.SOURCE_CORE and available is not None:
-            self._latest = available.release
-            self._install()
-        elif component == updates.SOURCE_CORE:
-            self.install_core()
-        elif component == updates.SOURCE_PROXY:
-            self._update_proxy()
-        else:
-            self._shell_update = None
-            return False
-        return True
-
-    def _track_shell_update(self, component: str, worker) -> None:
-        requested = self._shell_update
-        if requested is None or requested[0] != component:
-            return
-        self._shell_update = None
-        notify = requested[1]
-        worker.percent.connect(lambda value: notify(state="running", percent=value))
-        worker.done.connect(lambda version: notify(
-            state="done", percent=100, version=str(version),
-            restartRequired=component == updates.SOURCE_APP,
-        ))
-        worker.failed.connect(lambda _error: notify(
-            state="failed", error="Не удалось установить обновление. Подробности в журнале.",
-        ))
-
     def install_core(self) -> None:
         """Ставит ядро сразу, без лишних нажатий.
 
@@ -809,10 +792,7 @@ class UpdatesView(QWidget):
         self._check_button.setEnabled(False)
         self._status.setText("Спрашиваю GitHub о последнем релизе…")
 
-        self._task = Task(github.latest_release)
-        self._task.done.connect(self._show_release)
-        self._task.failed.connect(self._fail)
-        self._task.start()
+        self.controller.update_service.check_component(CORE, self._show_release, self._fail)
 
     def _show_release(self, release: github.Release) -> None:
         self._check_button.setEnabled(True)
@@ -831,33 +811,13 @@ class UpdatesView(QWidget):
                 self._install()
         else:
             self._install_after_check = False
-            requested = self._shell_update
-            if requested is not None and requested[0] == updates.SOURCE_CORE:
-                self._shell_update = None
-                requested[1](state="done", version=installed, percent=100)
             self._install_button.setEnabled(False)
             self._status.setStyleSheet(f"color: {COLORS['success']};")
             self._status.setText("Установлена последняя версия")
 
     def _install(self) -> None:
-        if self._latest is None:
-            return
-
-        self.controller.stop()
-        self._install_button.setEnabled(False)
-        self._check_button.setEnabled(False)
-        self._progress.setValue(0)
-        self._progress.show()
-
-        paths.ensure_dirs()
-        self.busy_changed.emit(True)
-        self._worker = CoreUpdateWorker(self._latest, paths.downloads_dir())
-        self._worker.progress.connect(self._status.setText)
-        self._worker.percent.connect(self._progress.setValue)
-        self._worker.done.connect(self._installed)
-        self._worker.failed.connect(self._fail)
-        self._track_shell_update(updates.SOURCE_CORE, self._worker)
-        self._worker.start()
+        if self._latest is not None:
+            self.controller.update_service.start(CORE, self._latest)
 
     def _installed(self, version: str) -> None:
         self.busy_changed.emit(False)
@@ -904,24 +864,7 @@ class UpdatesView(QWidget):
 
     def _update_proxy(self) -> None:
         """Ставит свежий tg-ws-proxy поверх установленного."""
-        if self._proxy_worker is not None and self._proxy_worker.isRunning():
-            return
-
-        self._install_button.setEnabled(False)
-        self._check_button.setEnabled(False)
-        self._status.setStyleSheet(f"color: {COLORS['text_muted']};")
-        self._status.setText("Спрашиваю GitHub о последнем релизе прокси…")
-        self._progress.setValue(0)
-        self._progress.show()
-
-        self.busy_changed.emit(True)
-        self._proxy_worker = TelegramInstallWorker()
-        self._proxy_worker.progress.connect(self._status.setText)
-        self._proxy_worker.percent.connect(self._progress.setValue)
-        self._proxy_worker.done.connect(self._proxy_updated)
-        self._proxy_worker.failed.connect(self._proxy_failed)
-        self._track_shell_update(updates.SOURCE_PROXY, self._proxy_worker)
-        self._proxy_worker.start()
+        self.controller.update_service.start(PROXY)
 
     def _proxy_updated(self, version: str) -> None:
         self.busy_changed.emit(False)
@@ -986,12 +929,7 @@ class UpdatesView(QWidget):
         self.reload()
 
     def _fail(self, message: str) -> None:
-        if self._install_after_check:
-            self._install_after_check = False
-            requested = self._shell_update
-            if requested is not None and requested[0] == updates.SOURCE_CORE:
-                self._shell_update = None
-                requested[1](state="failed", error="Не удалось проверить версию ядра.")
+        self._install_after_check = False
         self.busy_changed.emit(False)
         self._progress.hide()
         self._check_button.setEnabled(True)

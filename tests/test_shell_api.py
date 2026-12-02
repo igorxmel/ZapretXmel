@@ -158,21 +158,23 @@ def _interactive_actions(monkeypatch, controller=None, views=None):
 def test_update_reports_progress_without_native_handoff(monkeypatch):
     updates = []
     monkeypatch.setattr(shell_api.dialogs, "confirm", lambda *args, **kwargs: True)
-    def start(source, _available, notify):
-        updates.append((source, notify))
+    def start(source, _release, *, origin, observe):
+        assert origin == "shell"
+        updates.append((source, observe))
         return True
 
-    controller = SimpleNamespace(picking=False, status=SimpleNamespace(telegram_installed=False))
-    actions, callbacks = _interactive_actions(
-        monkeypatch, controller, {"updates": SimpleNamespace(start_shell_update=start)},
+    controller = SimpleNamespace(
+        picking=False, status=SimpleNamespace(telegram_installed=False),
+        update_service=SimpleNamespace(start=start, available=[]),
     )
+    actions, callbacks = _interactive_actions(monkeypatch, controller)
     started = actions.start_update({"component": "proxy"})
     assert actions.operation_status({})["operation"]["state"] == "waiting"
     callbacks.pop()()
     assert updates[0][0] == "proxy"
-    updates[0][1](state="running", percent=32)
+    updates[0][1](shell_api.UpdateState("proxy", "shell", "running", 32))
     assert actions.operation_status({})["operation"]["percent"] == 32
-    updates[0][1](state="done", percent=100, version="1.2.3")
+    updates[0][1](shell_api.UpdateState("proxy", "shell", "done", 100, version="1.2.3"))
     result = actions.operation_status({})["operation"]
     assert result["id"] == started["operationId"] and result["state"] == "done"
 

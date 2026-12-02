@@ -29,6 +29,7 @@ from app.core import telegram
 from app.ui import dialogs
 from app.ui.controller import Controller
 from app.ui.theme.tokens import COLORS, SPACE
+from app.ui.update_service import UpdateState
 from app.ui.widgets import (
     Card,
     Divider,
@@ -38,7 +39,7 @@ from app.ui.widgets import (
     TabStrip,
     view_header,
 )
-from app.ui.workers import Task, TelegramInstallWorker
+from app.ui.workers import Task
 
 
 class TelegramView(QWidget):
@@ -53,8 +54,8 @@ class TelegramView(QWidget):
     def __init__(self, controller: Controller, parent: QWidget | None = None):
         super().__init__(parent)
         self.controller = controller
+        self.controller.update_service.changed.connect(self._update_state_changed)
         self._task: Task | None = None
-        self._worker: TelegramInstallWorker | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -508,19 +509,26 @@ class TelegramView(QWidget):
         self._install()
 
     def _install(self) -> None:
-        self._install_button.setEnabled(False)
-        self._status.setStyleSheet(f"color: {COLORS['text_muted']};")
-        self._status.setText("Спрашиваю GitHub о последнем релизе tg-ws-proxy…")
-        self._progress.setValue(0)
-        self._progress.show()
+        self.controller.update_service.start("proxy", origin="telegram")
 
-        self.busy_changed.emit(True)
-        self._worker = TelegramInstallWorker()
-        self._worker.progress.connect(self._status.setText)
-        self._worker.percent.connect(self._progress.setValue)
-        self._worker.done.connect(self._installed)
-        self._worker.failed.connect(self._fail)
-        self._worker.start()
+    def _update_state_changed(self, state: UpdateState) -> None:
+        if state.origin != "telegram":
+            return
+        if state.phase == "starting":
+            self._install_button.setEnabled(False)
+            self._status.setStyleSheet(f"color: {COLORS['text_muted']};")
+            self._status.setText("Спрашиваю GitHub о последнем релизе tg-ws-proxy…")
+            self._progress.setValue(0)
+            self._progress.show()
+            self.busy_changed.emit(True)
+        elif state.phase == "running":
+            if state.message:
+                self._status.setText(state.message)
+            self._progress.setValue(state.percent)
+        elif state.phase == "done":
+            self._installed(state.version)
+        else:
+            self._fail(state.message)
 
     def _installed(self, version: str) -> None:
         self.busy_changed.emit(False)
