@@ -3,9 +3,50 @@
   "title": "Пульт",
   "version": "1.0.0",
   "api": 1,
+  "appCompatibility": {"minimum": "0.6.3", "testedWith": "0.6.3"},
   "files": {
-    "index.html": "510d9abedfac471f4df84954147c4b45f24258ddeabf563add4c82fae82b3bcc",
-    "style.css": "bd26820bc2c2c12514fec2a8452008fb13ae70adc0d9da3021c1937df3941828",
-    "app.js": "1f070b846e6f675b06b16c522a3c527882ecb112edd00b10e221139eb781ef1b"
+    "index.html": "2507e71a538118c9e64783458996b91c3e12580aa5a731f89d5d232d57c3d4bc",
+    "style.css": "cb9ff90f2b36dccfaf4bb47a1116cbc5805d66e85ad21c4a62de0b04532d9198",
+    "app.js": "379019cdeb637cddc5697bcaf37b3b3d29c571a889ad6180047a77fa68d9de8a"
+  },
+  "features": {
+    "state": true,
+    "strategies": true,
+    "preferences": true,
+    "bypass": true,
+    "proxy": true
+  },
+  "checks": {
+    "state": {
+      "steps": [
+        "Открыть «Обзор»."
+      ],
+      "expected": "В шапке «На связи» и видны состояния компонентов."
+    },
+    "strategies": {
+      "steps": [
+        "Открыть «Стратегии» в установке с ядром.",
+        "Выбрать другое имя."
+      ],
+      "expected": "Выбор сохраняется после обновления состояния."
+    },
+    "preferences": {
+      "steps": [
+        "Открыть «Настройки»."
+      ],
+      "expected": "Видны тема приложения и состояние компактного режима."
+    },
+    "bypass": {
+      "steps": [
+        "В тестовой установке с ядром нажать «Включить», затем «Выключить»."
+      ],
+      "expected": "Статус обхода следует за результатом операции."
+    },
+    "proxy": {
+      "steps": [
+        "В тестовой установке с Telegram-прокси нажать «Включить», затем «Выключить»."
+      ],
+      "expected": "Статус отображает запуск и остановку прокси."
+    }
   }
 }

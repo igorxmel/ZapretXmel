@@ -11,6 +11,9 @@ const strategy = document.querySelector("#strategy");
 const bypass = document.querySelector("#bypass");
 const proxy = document.querySelector("#proxy");
 const notice = document.querySelector("#notice");
+const pageButtons = document.querySelectorAll("nav button");
+const themes = {dark: "Тёмная", light: "Светлая", system: "Системная"};
+let preferencesRequest = 0;
 let state;
 let busy = false;
 let refreshing = false;
@@ -40,6 +43,9 @@ function render() {
   if (!state) return;
 
   strategy.value = state.strategy;
+  document.querySelector("#active-strategy").textContent = state.activeStrategy
+    ? "Сейчас работает: " + state.activeStrategy
+    : "Активной стратегии сейчас нет.";
   bypass.textContent = state.bypass || state.paused ? "Выключить" : "Включить";
   proxy.textContent = state.proxy ? "Выключить" : "Включить";
   bypass.closest("section").classList.toggle("running", state.bypass);
@@ -90,6 +96,38 @@ async function command(action, body) {
     await refresh();
   }
 }
+
+async function loadPreferences() {
+  const request = ++preferencesRequest;
+  const theme = document.querySelector("#theme");
+  const compact = document.querySelector("#compact-mode");
+  const status = document.querySelector("#preferences-status");
+  theme.textContent = compact.textContent = "—";
+  status.textContent = "Загрузка настроек…";
+  try {
+    const response = await api("preferences");
+    if (request !== preferencesRequest) return;
+    theme.textContent = themes[response.theme] ?? "Системная";
+    compact.textContent = response.compactMode ? "Включён" : "Выключен";
+    status.textContent = "";
+  } catch (error) {
+    if (request === preferencesRequest) status.textContent = error.message;
+  }
+}
+
+for (const button of pageButtons) {
+  button.addEventListener("click", () => {
+    for (const item of pageButtons) {
+      const selected = item === button;
+      item.setAttribute("aria-pressed", String(selected));
+      document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
+    }
+    if (button.getAttribute("aria-controls") === "preferences") void loadPreferences();
+  });
+}
+document.querySelector("#dense").addEventListener("change", ({target}) => {
+  document.body.classList.toggle("dense", target.checked);
+});
 
 strategy.addEventListener("change", () => command("select-strategy", {name: strategy.value}));
 bypass.addEventListener("click", () => command("set-bypass", {enabled: !(state.bypass || state.paused)}));

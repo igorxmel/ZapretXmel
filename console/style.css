@@ -14,7 +14,15 @@ section { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; 
 section.running { border-left-color: #8edcc1; }
 h2 { margin: 0; font-size: 1.1rem; }
 section p { margin: .35rem 0 0; overflow-wrap: anywhere; }
-.strategy { grid-column: 1 / -1; padding-top: .85rem; border-top: 1px solid #415266; }
+nav { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1rem; }
+nav button { background: #202b38; color: #f0f4f7; }
+nav button[aria-pressed="true"] { background: #8edcc1; color: #132b25; }
+.details { grid-template-columns: minmax(0, 1fr); }
+.details dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; margin: 0; }
+.details dd { margin: 0; }
+.details label { margin: 0; }
+.dense section { padding: .65rem; gap: .65rem; }
+#preferences-status:empty { display: none; }
 label { display: block; margin-bottom: .5rem; font-size: .9rem; }
 button, select { min-height: 2.6rem; border: 1px solid #627991; border-radius: .3rem; font: inherit; }
 button { padding: .5rem .8rem; background: #8edcc1; color: #132b25; font-weight: 650; cursor: pointer; }
@@ -27,4 +35,6 @@ select { width: 100%; padding: .45rem; background: #141b24; color: inherit; }
   main { margin-top: 1.5rem; }
   section { grid-template-columns: 1fr; }
   section button { justify-self: start; }
+  .details dl { grid-template-columns: 1fr; }
+  .details dd { margin-bottom: .4rem; }
 }
