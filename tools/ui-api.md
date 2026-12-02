@@ -1,7 +1,7 @@
 # Оболочки ZapretXmel и UI API v1
 
-Полная документация и сценарий запуска находятся в
-[README ветки community-ui](https://github.com/igorxmel/ZapretXmel/tree/community-ui#readme).
+Родмап разработки и справочник API находятся в
+[документации авторов оболочек](https://github.com/igorxmel/ZapretXmel/blob/community-ui/docs/ui-api.md).
 
 Там описано, как создать пакет, открыть локальный предпросмотр, проверить
 возможности и отправить оболочку в каталог. Тестовый пакет для разработки
