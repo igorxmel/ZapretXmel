@@ -20,7 +20,7 @@
   в запрос оболочки. Ошибки сохранения настроек и записи в hosts
   сопровождаются понятными сообщениями.
 
-Спасибо [Zanvex](https://github.com/kotkotic) за исправления API оболочек в [PR №3](https://github.com/igorxmel/ZapretXmel/pull/3).
+Спасибо Zanvex за исправления API оболочек в [PR №3](https://github.com/igorxmel/ZapretXmel/pull/3).
 
 ## 0.6.5
 
