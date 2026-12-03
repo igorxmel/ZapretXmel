@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import asdict, replace
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from typing import Any
 from uuid import uuid4
 
@@ -47,6 +48,8 @@ from app.ui import dialogs, fonts, motion, polish
 from app.ui.theme import use_theme
 from app.ui.update_service import UpdatePolicy, UpdateState
 from app.ui.views.settings import SCALES, TRAY_STYLES
+
+log = logging.getLogger(__name__)
 
 NATIVE_SECTIONS = (
     "dashboard", "strategies", "autopick", "lists", "profiles", "telegram",
@@ -113,6 +116,8 @@ class ShellActions:
         self._record_error = ""
         self._operation_id = 0
         self._operation: dict | None = None
+        self._operation_lock = Lock()
+        self._closed = False
         self._catalog_entries: list[community.Entry] = []
         self._catalog_result: dict = {}
         self._catalog_job: tuple[Future, Callable[[Any], None]] | None = None
@@ -199,14 +204,21 @@ class ShellActions:
         wanted = payload.get("id")
         for item in lists.USER_LISTS:
             if item.filename == wanted:
-                if item.path.is_file() and item.path.stat().st_size > LIST_LIMIT:
+                try:
+                    too_large = item.path.is_file() and item.path.stat().st_size > LIST_LIMIT
+                except OSError as error:
+                    raise ApiError(500, "Не удалось открыть файл списка.") from error
+                if too_large:
                     raise ApiError(413, "Большой список откройте в стандартном окне.")
                 return item
         raise ApiError(404, "Список отсутствует.")
 
     def read_list(self, payload: dict) -> dict:
         item = self._user_list(payload)
-        content = lists.read(item)
+        try:
+            content = lists.read(item)
+        except OSError as error:
+            raise ApiError(500, "Не удалось прочитать список.") from error
         return {"entries": [entry for entry in content.entries if entry != item.placeholder],
                 "invalidCount": len(content.invalid)}
 
@@ -218,10 +230,16 @@ class ShellActions:
             or not lists.validate(entry.strip(), item.kind) for entry in entries
         ):
             raise ApiError(400, "В списке есть некорректная запись.")
-        content = lists.read(item)
+        try:
+            content = lists.read(item)
+        except OSError as error:
+            raise ApiError(500, "Не удалось прочитать список.") from error
         if content.invalid:
             raise ApiError(409, "Исправьте некорректные строки в стандартном окне.")
-        lists.write(item, entries, content.comments)
+        try:
+            lists.write(item, entries, content.comments)
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить список.") from error
         return self.read_list(payload)
 
     def proxy_settings(self, _payload: dict) -> dict:
@@ -263,6 +281,8 @@ class ShellActions:
             telegram.save_settings(values)
         except ValueError as error:
             raise ApiError(400, str(error)) from error
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить настройки прокси.") from error
         self.window.views["telegram"]._apply_to_running("Настройки сохранены")
         return self.proxy_settings({})
 
@@ -292,18 +312,28 @@ class ShellActions:
         selected = payload.get("services")
         if mode not in ("services", "dpi"):
             raise ApiError(400, "Укажите режим services или dpi.")
+        if selected is not None and (
+            mode != "services" or not isinstance(selected, list) or not selected
+            or any(not isinstance(name, str) for name in selected)
+        ):
+            raise ApiError(400, "Укажите список доступных сервисов.")
+        if self.controller.status.foreign_install:
+            raise ApiError(409, "Чужая установка требует действий в стандартном окне.")
+        if self.controller.repair.running:
+            raise ApiError(409, "Дождитесь окончания починки.")
+        if not self.controller.status.core_present or not strategies.load_all():
+            raise ApiError(409, "Сначала установите ядро.")
+        view._rebuild_chips()
         if selected is not None:
             known = {chip.value for chip in view._service_chips}
-            if mode != "services" or not isinstance(selected, list) or not selected or any(
-                not isinstance(name, str) or name not in known for name in selected
-            ):
+            if not set(selected) <= known:
                 raise ApiError(400, "Укажите список доступных сервисов.")
             for chip in view._service_chips:
                 chip.setChecked(chip.value in selected)
         view._dpi_chip.setChecked(mode == "dpi")
         view._mode_changed()
-        if self.controller.status.foreign_install:
-            raise ApiError(409, "Чужая установка требует действий в стандартном окне.")
+        if mode == "services" and not view._selected_services():
+            raise ApiError(409, "Нет доступных сервисов для проверки.")
         view._start(shell=True)
         return {"accepted": True}
 
@@ -370,7 +400,7 @@ class ShellActions:
         except OSError:
             for key, value in previous.items():
                 setattr(settings, PREFERENCES[key][0], value)
-            raise
+            raise ApiError(500, "Не удалось сохранить настройки.") from None
         self.controller.restart_watch()
         return self.app_settings({})
 
@@ -391,7 +421,10 @@ class ShellActions:
         support = self.font_support(payload)
         if family and not support["usable"]:
             raise ApiError(400, "Шрифт не подходит для интерфейса.")
-        self.window.views["settings"]._set_font(support["family"] if family else "")
+        try:
+            self.window.views["settings"]._set_font(support["family"] if family else "")
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить шрифт.") from error
         return support
 
     def apply_strategy(self, payload: dict) -> dict:
@@ -506,13 +539,18 @@ class ShellActions:
             settings.save()
         except OSError:
             settings.favorites = old
-            raise
+            raise ApiError(500, "Не удалось сохранить избранное.") from None
         self.window.views["strategies"].reload()
         return {"favorite": favorite}
 
     def duplicate_strategy(self, payload: dict) -> dict:
         item = self._strategy(payload)
-        path = strategies.duplicate(item.name)
+        try:
+            path = strategies.duplicate(item.name)
+        except ValueError as error:
+            raise ApiError(404, str(error)) from error
+        except OSError as error:
+            raise ApiError(500, "Не удалось скопировать стратегию.") from error
         self.window.views["strategies"].reload()
         self.controller.poll()
         return {"name": path.stem}
@@ -572,7 +610,10 @@ class ShellActions:
             profile, addresses=list(dict.fromkeys(addresses)), tcp_ports=tcp, udp_ports=udp,
             auto_start=auto_start,
         )
-        appprofile.save(profile)
+        try:
+            appprofile.save(profile)
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить профиль.") from error
         self.window.views["profiles"]._reload_profiles()
         return self._profile_data(profile)
 
@@ -924,11 +965,14 @@ class ShellActions:
             ensure_current()
 
             def run():
-                if enabled:
-                    hosts.apply(hosts.fetch_upstream())
-                else:
-                    hosts.remove()
-                return {"hosts": asdict(hosts.status())}
+                try:
+                    if enabled:
+                        hosts.apply(hosts.fetch_upstream())
+                    else:
+                        hosts.remove()
+                    return {"hosts": asdict(hosts.status())}
+                except hosts.HostsLocked as error:
+                    raise ApiError(409, str(error)) from error
 
             self._run_shell_job(notify, run, "Не удалось изменить файл hosts.")
             return None
@@ -975,7 +1019,7 @@ class ShellActions:
                 settings.save()
             except OSError:
                 settings.vpn_target = old
-                raise
+                raise ApiError(500, "Не удалось сохранить настройки VPN.") from None
             self.controller.poll()
             return {"state": "done", "target": vpnpause.label(target)}
 
@@ -1024,7 +1068,7 @@ class ShellActions:
         try:
             self._recorder.refresh_tree()
             self._recorder.sample()
-        except (OSError, psutil.Error):
+        except (OSError, psutil.Error, RuntimeError):
             self._record_timer.stop()
             self._record_error = "Не удалось получить соединения приложения."
 
@@ -1050,8 +1094,6 @@ class ShellActions:
         recorder = self._recorder
         if recorder is None:
             raise ApiError(409, "Нет записи для сохранения.")
-        if self._record_timer is not None:
-            self._record_timer.stop()
         name = self._new_profile_name(payload.get("name"))
         min_hits = payload.get("minHits", 2)
         if type(min_hits) is not int or not 1 <= min_hits <= 20:
@@ -1061,7 +1103,10 @@ class ShellActions:
         )
         if profile.is_empty:
             raise ApiError(409, "Недостаточно соединений. Попробуйте снизить minHits.")
-        appprofile.save(profile)
+        try:
+            appprofile.save(profile)
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить профиль.") from error
         self.cancel_profile_record({})
         self.window.views["profiles"]._reload_profiles()
         return self._profile_data(profile)
@@ -1079,6 +1124,7 @@ class ShellActions:
         return name
 
     def close(self) -> None:
+        self._closed = True
         self.cancel_profile_record({})
 
     def ai_providers(self, _payload: dict) -> dict:
@@ -1200,7 +1246,10 @@ class ShellActions:
         def run():
             try:
                 notify(state="done", **function())
-            except Exception:  # noqa: BLE001 — исключение провайдера может содержать личные данные
+            except ApiError as api_error:
+                notify(state="failed", error=str(api_error))
+            except Exception as exc:  # noqa: BLE001 — исключение провайдера может содержать личные данные
+                log.warning("Фоновая операция оболочки завершилась ошибкой: %s", type(exc).__name__)
                 notify(state="failed", error=error)
 
         Thread(target=run, daemon=True).start()
@@ -1223,14 +1272,20 @@ class ShellActions:
         mode = payload.get("mode")
         if mode not in ("service", "process"):
             raise ApiError(400, "Выберите service или process.")
-        self.window.views["settings"].set_run_mode(mode)
+        try:
+            self.window.views["settings"].set_run_mode(mode)
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить режим запуска.") from error
         return {"runMode": mode}
 
     def set_tray_style(self, payload: dict) -> dict:
         style = payload.get("style")
         if style not in TRAY_STYLES.values():
             raise ApiError(400, "Неизвестный вид значка.")
-        self.window.views["settings"].set_tray_style(style)
+        try:
+            self.window.views["settings"].set_tray_style(style)
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить вид значка.") from error
         return {"trayStyle": style}
 
     def set_windows_autostart(self, payload: dict) -> dict:
@@ -1274,7 +1329,10 @@ class ShellActions:
             raise ApiError(400, "Укажите режим и допустимые диапазоны портов.")
         if not self.controller.status.core_present:
             raise ApiError(409, "Сначала установите ядро.")
-        gamefilter.save(gamefilter.GameFilter(mode=mode, tcp_range=tcp, udp_range=udp))
+        try:
+            gamefilter.save(gamefilter.GameFilter(mode=mode, tcp_range=tcp, udp_range=udp))
+        except OSError as error:
+            raise ApiError(500, "Не удалось сохранить игровой фильтр.") from error
         return {"mode": mode, "tcpRange": tcp, "udpRange": udp}
 
     def set_ipset_mode(self, payload: dict) -> dict:
@@ -1285,6 +1343,8 @@ class ShellActions:
             ipset.set_mode(mode)
         except FileNotFoundError as error:
             raise ApiError(409, "Список IP-адресов не скачан.") from error
+        except OSError as error:
+            raise ApiError(500, "Не удалось изменить режим IP-набора.") from error
         return {"mode": ipset.status()}
 
     def fake_packets(self, _payload: dict) -> dict:
@@ -1297,7 +1357,12 @@ class ShellActions:
                 or not isinstance(source, str)
                 or source not in {path.stem for path in fakes.available()}):
             raise ApiError(400, "Укажите слот и файл из списка.")
-        fakes.replace(slot, source)
+        try:
+            fakes.replace(slot, source)
+        except (FileNotFoundError, ValueError) as error:
+            raise ApiError(400, str(error)) from error
+        except OSError as error:
+            raise ApiError(500, "Не удалось заменить фейковый пакет.") from error
         return self.fake_packets({})
 
     def relocate_installation(self, _payload: dict) -> dict:
@@ -1370,25 +1435,32 @@ class ShellActions:
         return self._begin_operation("ui-scale", change)
 
     def operation_status(self, _payload: dict) -> dict:
-        return {"operation": self._operation.copy() if self._operation is not None else None}
+        with self._operation_lock:
+            return {"operation": self._operation.copy() if self._operation is not None else None}
 
     @property
     def operation_busy(self) -> bool:
-        return self._operation is not None and self._operation["state"] in {"waiting", "running"}
+        with self._operation_lock:
+            return (
+                self._operation is not None
+                and self._operation["state"] in {"waiting", "running"}
+            )
 
     def _begin_operation(self, kind: str, action) -> dict:
         if self.operation_busy:
             raise ApiError(409, "Дождитесь окончания операции оболочки.")
         self._operation_id += 1
         operation = {"id": self._operation_id, "kind": kind, "state": "waiting"}
-        self._operation = operation
+        with self._operation_lock:
+            self._operation = operation
         session = getattr(self.window, "_web_ui_session", None)
 
         def notify(**change):
-            operation.update(change)
+            with self._operation_lock:
+                operation.update(change)
 
         def ensure_current():
-            if getattr(self.window, "_web_ui_session", None) is not session:
+            if self._closed or getattr(self.window, "_web_ui_session", None) is not session:
                 raise ApiError(409, "Сеанс оболочки завершён.")
             if not self.window._program_idle() or self.controller.picking:
                 raise ApiError(409, "Программа занята другой операцией.")
@@ -1404,6 +1476,7 @@ class ShellActions:
             except (OSError, backup.BackupError):
                 notify(state="failed", error="Не удалось выполнить операцию с выбранным файлом.")
             except Exception:  # noqa: BLE001 — ошибка таймера не должна выйти в цикл Qt
+                log.exception("Ошибка фоновой операции оболочки %s", kind)
                 notify(state="failed", error="Не удалось выполнить операцию.")
 
         QTimer.singleShot(100, run)
@@ -1612,7 +1685,7 @@ class ShellActions:
         session = getattr(self.window, "_web_ui_session", None)
 
         def open_section():
-            if getattr(self.window, "_web_ui_session", None) is not session:
+            if self._closed or getattr(self.window, "_web_ui_session", None) is not session:
                 return
             self.window.present()
             if section == "help":

@@ -51,8 +51,13 @@ class UiApi(QObject):
         self.requested.connect(self._dispatch)
 
     def call(self, action: str, payload: dict) -> dict:
+        if self.closed:
+            raise ApiError(409, "Сеанс оболочки завершён.")
         result: Future[dict] = Future()
-        self.requested.emit(action, payload, result)
+        try:
+            self.requested.emit(action, payload, result)
+        except RuntimeError as error:
+            raise ApiError(409, "Сеанс оболочки завершён.") from error
         try:
             return result.result(timeout=5)
         except TimeoutError as error:
@@ -111,7 +116,10 @@ class UiApi(QObject):
                 spec.name == name for spec in strategies.load_all()
             ):
                 raise ApiError(400, "Стратегия отсутствует.")
-            controller.select_strategy(name)
+            try:
+                controller.select_strategy(name)
+            except OSError as error:
+                raise ApiError(500, "Не удалось сохранить выбранную стратегию.") from error
         elif action in {"set-bypass", "set-proxy"}:
             enabled = payload.get("enabled")
             if type(enabled) is not bool:
@@ -190,7 +198,11 @@ class DemoRequest(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, status: int, value: dict) -> None:
-        self._send(status, "application/json", json.dumps(value).encode("utf-8"))
+        self._send(status, "application/json", json.dumps(value, allow_nan=False).encode("utf-8"))
+
+    @staticmethod
+    def _reject_json_constant(constant: str) -> None:
+        raise ValueError(f"Недопустимое JSON-значение: {constant}")
 
     def _local_request(self, *, write: bool = False) -> bool:
         if self.server.revoked.is_set():
@@ -214,12 +226,14 @@ class DemoRequest(BaseHTTPRequestHandler):
     def _call(self, action: str, payload: dict) -> None:
         try:
             response = self.server.call(action, payload)
+            body = json.dumps(response, allow_nan=False).encode("utf-8")
         except ApiError as error:
             self._json(error.status, {"error": str(error)})
         except Exception:  # noqa: BLE001 — внутренние сведения не передаются в браузер
+            log.exception("Ошибка выполнения команды оболочки %s", action)
             self._json(500, {"error": "Команда завершилась ошибкой."})
         else:
-            self._json(200, response)
+            self._send(200, "application/json", body)
             if action == "state":
                 self.server.connected.set()
 
@@ -258,13 +272,17 @@ class DemoRequest(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = LIST_LIMIT if action in {"save-list", "parse-list", "save-profile"} else 4096
+            large_actions = {
+                "save-list", "parse-list", "save-profile",
+                "run-ai-diagnostics", "export-diagnostics", "set-proxy-settings",
+            }
+            limit = LIST_LIMIT if action in large_actions else 4096
             if not 0 < length <= limit:
                 raise ValueError
             raw = self.rfile.read(length)
             if self.headers.get_content_type() != "application/json" or len(raw) != length:
                 raise ValueError
-            payload = json.loads(raw)
+            payload = json.loads(raw, parse_constant=self._reject_json_constant)
             if not isinstance(payload, dict):
                 raise ValueError
         except (ValueError, OSError):

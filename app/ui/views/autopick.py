@@ -148,6 +148,8 @@ class AutoPickView(QWidget):
         self._uncovered: list[str] = []
         self._services: list[services.Service] = []
         self._service_chips: list[Chip] = []
+        self._dpi_chip: Chip | None = None
+        self._add_targets: IconChip | None = None
         self._ignore_vpn = False
 
         outer = QVBoxLayout(self)
@@ -447,7 +449,7 @@ class AutoPickView(QWidget):
         return mode == "services" and self._stop_early.isChecked()
 
     def _current_mode(self) -> Mode:
-        return "dpi" if self._dpi_chip.isChecked() else "services"
+        return "dpi" if self._dpi_chip is not None and self._dpi_chip.isChecked() else "services"
 
     def _selected_services(self) -> list[services.Service]:
         chosen = {chip.value for chip in self._service_chips if chip.isChecked()}
@@ -723,7 +725,8 @@ class AutoPickView(QWidget):
             self._start_button.style().unpolish(self._start_button)
             self._start_button.style().polish(self._start_button)
         for chip in [*self._service_chips, self._dpi_chip, self._add_targets]:
-            chip.setEnabled(not running)
+            if chip is not None:
+                chip.setEnabled(not running)
         self._stop_early.setEnabled(not running and self._current_mode() == "services")
         if running:
             self._apply_button.setEnabled(False)

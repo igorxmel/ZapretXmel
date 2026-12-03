@@ -214,7 +214,13 @@ def running_apps() -> list[AppInfo]:
     """
     active: dict[int, AppInfo] = {}
 
-    for connection in psutil.net_connections(kind="inet"):
+    try:
+        connections = psutil.net_connections(kind="inet")
+    except (psutil.Error, OSError, RuntimeError):
+        log.debug("Список сетевых соединений недоступен")
+        return []
+
+    for connection in connections:
         if connection.pid is None or connection.pid in active:
             continue
         try:
@@ -285,7 +291,13 @@ class Recorder:
         """Один опрос. Возвращает, сколько новых точек прибавилось."""
         before = len(self.seen)
 
-        for connection in psutil.net_connections(kind="inet"):
+        try:
+            connections = psutil.net_connections(kind="inet")
+        except (psutil.Error, OSError, RuntimeError):
+            log.debug("Список сетевых соединений недоступен")
+            return 0
+
+        for connection in connections:
             if connection.pid not in self._pids or not connection.raddr:
                 continue
             address, port = connection.raddr[0], connection.raddr[1]
