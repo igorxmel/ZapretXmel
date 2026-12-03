@@ -448,11 +448,6 @@ class AutoPickView(QWidget):
         """В проверке DPI сервисов нет — и «работает всё» проверять не по чему."""
         return mode == "services" and self._stop_early.isChecked()
 
-    def ensure_chips(self) -> None:
-        """Создаёт кнопки сервисов и DPI при первом обращении без показа вкладки."""
-        if self._dpi_chip is None:
-            self._rebuild_chips()
-
     def _current_mode(self) -> Mode:
         return "dpi" if self._dpi_chip is not None and self._dpi_chip.isChecked() else "services"
 

@@ -312,30 +312,26 @@ class ShellActions:
         selected = payload.get("services")
         if mode not in ("services", "dpi"):
             raise ApiError(400, "Укажите режим services или dpi.")
-        if getattr(view, "_dpi_chip", None) is None:
-            if hasattr(view, "ensure_chips"):
-                view.ensure_chips()
-            else:
-                view.reload()
-        if selected is not None:
-            known = {chip.value for chip in view._service_chips}
-            if mode != "services" or not isinstance(selected, list) or not selected or any(
-                not isinstance(name, str) or name not in known for name in selected
-            ):
-                raise ApiError(400, "Укажите список доступных сервисов.")
-            for chip in view._service_chips:
-                chip.setChecked(chip.value in selected)
-        elif mode == "services":
-            for chip in view._service_chips:
-                chip.setChecked(True)
-        view._dpi_chip.setChecked(mode == "dpi")
-        view._mode_changed()
+        if selected is not None and (
+            mode != "services" or not isinstance(selected, list) or not selected
+            or any(not isinstance(name, str) for name in selected)
+        ):
+            raise ApiError(400, "Укажите список доступных сервисов.")
         if self.controller.status.foreign_install:
             raise ApiError(409, "Чужая установка требует действий в стандартном окне.")
         if self.controller.repair.running:
             raise ApiError(409, "Дождитесь окончания починки.")
         if not self.controller.status.core_present or not strategies.load_all():
             raise ApiError(409, "Сначала установите ядро.")
+        view._rebuild_chips()
+        if selected is not None:
+            known = {chip.value for chip in view._service_chips}
+            if not set(selected) <= known:
+                raise ApiError(400, "Укажите список доступных сервисов.")
+            for chip in view._service_chips:
+                chip.setChecked(chip.value in selected)
+        view._dpi_chip.setChecked(mode == "dpi")
+        view._mode_changed()
         if mode == "services" and not view._selected_services():
             raise ApiError(409, "Нет доступных сервисов для проверки.")
         view._start(shell=True)

@@ -406,6 +406,35 @@ def test_cold_start_autopick_services_and_dpi(
     assert started_calls[-1][0] == "dpi"
 
 
+def test_autopick_refreshes_services_after_core_install(cold_shell, monkeypatch) -> None:
+    view = cold_shell.window.views["autopick"]
+    status = cold_shell.window.controller.status
+    started = []
+    monkeypatch.setattr(
+        view, "_start",
+        lambda *, shell: started.append([service.name for service in view._selected_services()]),
+    )
+    status.core_present = False
+    assert _http_call(cold_shell.app, cold_shell.server, "POST", "start-autopick", {})[0] == 409
+
+    # Start with the controls already built, as they can be in the native window.
+    view._rebuild_chips()
+    targets = cold_shell.core_dir / "utils" / "targets.txt"
+    targets.parent.mkdir(parents=True)
+    targets.write_text(
+        '### NewService\nNewService = "https://example.com"\n', encoding="utf-8",
+    )
+    (cold_shell.core_dir / "general.bat").write_text(
+        "@echo off\nwinws.exe --wf-tcp=443 --dpi-desync=fake\n", encoding="utf-8",
+    )
+    status.core_present = True
+    assert _http_call(
+        cold_shell.app, cold_shell.server, "POST", "start-autopick",
+        {"mode": "services", "services": ["NewService"]},
+    ) == (200, {"accepted": True})
+    assert started == [["NewService"]]
+
+
 def test_cold_start_critical_flows_succeed(
     cold_shell, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
