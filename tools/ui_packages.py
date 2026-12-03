@@ -71,6 +71,25 @@ def _titlebar(manifest: dict) -> dict[str, str | int]:
     return style
 
 
+def _dialog_style(manifest: dict) -> dict[str, str | int]:
+    style = manifest.get("dialogs", {})
+    colors = {"background", "foreground", "muted", "header", "border", "surface", "accent"}
+    ranges = {"width": (360, 720), "padding": (12, 32), "buttonRadius": (0, 20)}
+    if not isinstance(style, dict) or style.keys() - (colors | ranges.keys() | {"actionAlignment"}):
+        raise PackageError("Неизвестный параметр в dialogs.")
+    for key, value in style.items():
+        if key in ranges:
+            low, high = ranges[key]
+            valid = type(value) is int and low <= value <= high
+        elif key == "actionAlignment":
+            valid = value in ("left", "right", "stretch")
+        else:
+            valid = isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+        if not valid:
+            raise PackageError(f"Недопустимое значение dialogs.{key}.")
+    return style
+
+
 def _missing_features(manifest: dict) -> tuple[str, ...]:
     features = manifest.get("features")
     if (
@@ -167,6 +186,7 @@ def load_package(root: Path, name: str) -> dict[str, tuple[str, bytes]]:
     _check_app_compatibility(manifest)
     _missing_features(manifest)
     _titlebar(manifest)
+    _dialog_style(manifest)
     files = manifest.get("files")
     if not isinstance(files, dict) or "index.html" not in files or len(files) > 40:
         raise PackageError("Пакет должен содержать index.html и не более 40 файлов.")
