@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from app.core import coreinfo, lists, paths, strategies
+from app.core import batfile, coreinfo, lists, paths, strategies
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +27,7 @@ PRESERVED_PATTERNS = (
     "lists/ipset-all.txt.backup",
     "utils/game_filter.enabled",
     "utils/check_updates.enabled",
+    "utils/youtube_ws.enabled",
 )
 
 Progress = Callable[[str], None]
@@ -82,12 +83,28 @@ def extract(archive_path: Path, staging: Path, progress: Progress | None = None)
 
 def validate_bundle(root: Path) -> None:
     """Проверяет, что распакованное действительно похоже на сборку zapret."""
-    if not (root / "bin" / "winws.exe").exists():
-        raise InstallError("в архиве нет bin/winws.exe")
-    if not (root / "bin").glob("WinDivert*"):
-        raise InstallError("в архиве нет драйвера WinDivert")
-    if not strategies.discover(root):
+    executable = paths.winws_exe(root)
+    if not executable.is_file():
+        raise InstallError("в архиве нет bin/winws.exe или bin/winws2.exe")
+    required = ("WinDivert.dll", "WinDivert64.sys", "cygwin1.dll")
+    missing = [name for name in required if not (executable.parent / name).is_file()]
+    if missing:
+        raise InstallError(f"в архиве отсутствуют файлы ядра: {', '.join(missing)}")
+    candidates = strategies.discover(root)
+    if not candidates:
         raise InstallError("в архиве нет ни одной стратегии")
+    if executable.name == "winws2.exe":
+        for candidate in candidates:
+            try:
+                spec = batfile.parse_bat(candidate, root=root)
+            except (OSError, batfile.BatParseError) as error:
+                raise InstallError(f"не удалось разобрать {candidate.name}: {error}") from error
+            if spec.engine != executable.name or not spec.sections:
+                raise InstallError(f"{candidate.name}: стратегия не подходит к {executable.name}")
+            lua_files = [Path(arg.removeprefix("--lua-init=@"))
+                         for arg in spec.argv if arg.startswith("--lua-init=@")]
+            if not lua_files or any(not script.is_file() for script in lua_files):
+                raise InstallError(f"{candidate.name}: в архиве отсутствуют Lua-файлы стратегии")
 
 
 def carry_over_user_files(source: Path, target: Path, progress: Progress | None = None) -> int:
@@ -107,6 +124,10 @@ def carry_over_user_files(source: Path, target: Path, progress: Progress | None 
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(item, destination)
             carried += 1
+
+    # При смене движка старые .bat остаются в бэкапе целиком.
+    if paths.winws_exe(source).name != paths.winws_exe(target).name:
+        return carried
 
     # Стратегии, которых нет в новой сборке, пользователь добавил сам.
     incoming = {path.name.lower() for path in target.glob("*.bat")}
@@ -143,6 +164,12 @@ def list_backups() -> list[Backup]:
     return sorted(backups, key=lambda backup: backup.created_at, reverse=True)
 
 
+def prepare_core(archive_path: Path, progress: Progress | None = None) -> Path:
+    bundle = extract(archive_path, paths.downloads_dir() / "staging", progress)
+    validate_bundle(bundle)
+    return bundle
+
+
 def install_core(
     archive_path: Path,
     progress: Progress | None = None,
@@ -152,32 +179,38 @@ def install_core(
 
     Возвращает версию установленной сборки.
     """
+    bundle = prepare_core(archive_path, progress)
+    return install_prepared_core(bundle, progress, keep_backups)
+
+
+def install_prepared_core(
+    bundle: Path, progress: Progress | None = None, keep_backups: int = 3,
+) -> str:
     core = paths.core_dir()
     staging_root = paths.downloads_dir() / "staging"
-
-    bundle = extract(archive_path, staging_root, progress)
-    validate_bundle(bundle)
-
     new_version = coreinfo.read_version(bundle)
     carry_over_user_files(core, bundle, progress)
+    lists.ensure_user_lists(bundle / "lists")
 
+    backup_path = None
     if core.exists():
         if progress:
             progress("Сохранение текущей версии в бэкап…")
         backup_path = paths.backups_dir() / _backup_dir_name(coreinfo.read_version(core))
         backup_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(core), str(backup_path))
+        core.rename(backup_path)
 
-    if progress:
-        progress("Установка новой версии…")
-    shutil.move(str(bundle), str(core))
+    try:
+        if progress:
+            progress("Установка новой версии…")
+        bundle.rename(core)
+    except OSError:
+        if backup_path is not None:
+            backup_path.rename(core)
+        raise
 
     if staging_root.exists():
         shutil.rmtree(staging_root, ignore_errors=True)
-
-    # Стратегии ссылаются на пользовательские списки, а в архиве Flowseal
-    # их нет: у него их создаёт первый запуск консольного меню.
-    lists.ensure_user_lists()
 
     _prune_backups(keep_backups)
     log.info("Ядро обновлено до версии %s", new_version or "неизвестной")
@@ -202,13 +235,18 @@ def rollback(backup: Backup | None = None, progress: Progress | None = None) -> 
 
     carry_over_user_files(core, target.path, progress)
 
+    discarded = paths.downloads_dir() / "discarded"
+    discarded.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(discarded, ignore_errors=True)
     if core.exists():
-        discarded = paths.downloads_dir() / "discarded"
-        shutil.rmtree(discarded, ignore_errors=True)
-        shutil.move(str(core), str(discarded))
-
-    shutil.move(str(target.path), str(core))
-    shutil.rmtree(paths.downloads_dir() / "discarded", ignore_errors=True)
+        core.rename(discarded)
+    try:
+        target.path.rename(core)
+    except OSError:
+        if discarded.exists():
+            discarded.rename(core)
+        raise
+    shutil.rmtree(discarded, ignore_errors=True)
 
     log.info("Выполнен откат на версию %s", target.version)
     return target.version

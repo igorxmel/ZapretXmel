@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.core import paths, processes, service, winws
+from app.core import paths, processes, service
 
 log = logging.getLogger(__name__)
 
@@ -101,10 +101,12 @@ def bundle_root(executable: Path) -> Path:
 
 
 def _is_ours(executable: Path) -> bool:
+    if executable.name.lower() not in paths.WINWS_NAMES:
+        return False
     try:
-        return executable.resolve() == paths.winws_exe().resolve()
+        return executable.parent.resolve() == paths.core_bin().resolve()
     except OSError:
-        return str(executable).lower() == str(paths.winws_exe()).lower()
+        return str(executable.parent).lower() == str(paths.core_bin()).lower()
 
 
 def detect(
@@ -125,7 +127,7 @@ def detect(
     # несколько секунд это дорого, и нам здесь достаточно пути к файлу —
     # причём только у процессов с нужным именем.
     if winws_pids is None:
-        winws_pids = processes.pids_named(winws.PROCESS_NAME)
+        winws_pids = processes.pids_named(*paths.WINWS_NAMES)
     for pid in winws_pids:
         path = processes.executable(pid)
         if not path:

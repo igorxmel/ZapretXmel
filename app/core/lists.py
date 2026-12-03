@@ -70,17 +70,18 @@ USER_LISTS: tuple[UserList, ...] = (
 )
 
 
-def ensure_user_lists() -> None:
+def ensure_user_lists(directory: Path | None = None) -> None:
     """Создаёт недостающие пользовательские файлы — так же, как `service.bat`."""
-    directory = paths.core_lists()
+    directory = directory or paths.core_lists()
     if not directory.is_dir():
         return
 
     for user_list in USER_LISTS:
-        if user_list.path.exists():
+        path = directory / user_list.filename
+        if path.exists():
             continue
         header = "# Этот файл не затирается при обновлении ядра\n"
-        user_list.path.write_text(f"{header}{user_list.placeholder}\n", encoding="utf-8")
+        path.write_text(f"{header}{user_list.placeholder}\n", encoding="utf-8")
 
 
 def is_valid_domain(value: str) -> bool:

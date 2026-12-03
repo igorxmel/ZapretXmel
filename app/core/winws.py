@@ -22,8 +22,6 @@ from app.core.process import CREATE_NO_WINDOW, ManagedProcess
 
 log = logging.getLogger(__name__)
 
-PROCESS_NAME = "winws.exe"
-
 @dataclass(frozen=True)
 class Instance:
     """Сведения о запущенном процессе winws — своём или чужом."""
@@ -38,7 +36,7 @@ def find_instances() -> list[Instance]:
     # Сначала снимок по имени, а подробности только у совпавших. Перебор всех процессов с
     # запросом путей и командных строк занимал больше минуты, и «Проверить систему» висела.
     found: list[Instance] = []
-    for pid in processes.pids_named(PROCESS_NAME):
+    for pid in processes.pids_named(*paths.WINWS_NAMES):
         try:
             process = psutil.Process(pid)
             found.append(Instance(pid=pid, exe=process.exe(), cmdline=process.cmdline()))
@@ -54,7 +52,7 @@ def count_instances() -> int:
     добывает их через обращение к памяти каждого процесса, и на опросе раз в
     несколько секунд это заметно подтормаживает систему.
     """
-    return len(processes.pids_named(PROCESS_NAME))
+    return len(processes.pids_named(*paths.WINWS_NAMES))
 
 
 def is_running() -> bool:
@@ -86,19 +84,10 @@ def kill_all(timeout: float = 5.0) -> int:
     return len(victims)
 
 
-def wait_until_ready(timeout: float = 5.0) -> bool:
-    """Ждёт появления процесса winws после запуска стратегии.
-
-    Пауза после обнаружения повторяет поведение апстримного тестера: процессу
-    нужно время, чтобы открыть драйвер WinDivert и начать перехват.
-    """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if is_running():
-            time.sleep(0.3)
-            return True
-        time.sleep(0.2)
-    return False
+def wait_until_ready(process: WinwsProcess) -> bool:
+    """Даёт запущенному процессу время открыть WinDivert и проверяет именно его."""
+    time.sleep(0.3)
+    return process.is_alive()
 
 
 def restore(instances: Iterable[Instance]) -> int:
@@ -142,6 +131,5 @@ class WinwsProcess(ManagedProcess):
         lists.ensure_user_lists()
 
         log.info("Запуск winws: стратегия %s, %d аргументов", spec.name, len(spec.argv))
-        # Рабочая папка — корень сборки: относительные пути в стратегиях
-        # разворачиваются именно от него.
-        super().start([str(exe), *spec.argv], cwd=cwd or exe.parent.parent)
+        default_cwd = exe.parent if exe.name.lower() == "winws2.exe" else exe.parent.parent
+        super().start([str(exe), *spec.argv], cwd=cwd or default_cwd)

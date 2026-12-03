@@ -18,6 +18,7 @@ from app.core import (
     coverage,
     foreign,
     netspeed,
+    paths,
     processes,
     repair,
     service,
@@ -393,7 +394,7 @@ class Controller(QObject):
         service_state = service.query_state()
         service_present = service_state != "not_installed"
         snapshot = processes.all_names()
-        winws_pids = processes.pids_named(winws.PROCESS_NAME, snapshot=snapshot)
+        winws_pids = processes.pids_named(*paths.WINWS_NAMES, snapshot=snapshot)
         running = len(winws_pids)
 
         # Чужую установку ищем только когда есть по чему искать: без службы и
@@ -610,7 +611,7 @@ class Controller(QObject):
                 winws.kill_all()
                 self._process = WinwsProcess(on_output=self.log_line.emit)
                 self._process.start(spec)
-                if not winws.wait_until_ready():
+                if not winws.wait_until_ready(self._process):
                     raise RuntimeError("процесс winws не запустился — смотрите раздел «Логи»")
                 self.message.emit(f"Обход запущен со стратегией «{spec.name}»")
         except Exception as error:  # noqa: BLE001 — причину показываем пользователю
@@ -757,7 +758,7 @@ class Controller(QObject):
                 built = appprofile.as_spec(profile, spec)
                 process = WinwsProcess(on_output=self.log_line.emit)
                 process.start(built)
-                if not winws.wait_until_ready():
+                if not winws.wait_until_ready(process):
                     raise RuntimeError("процесс winws не поднялся — смотрите раздел «Логи»")
             except Exception as error:  # noqa: BLE001 — причину показываем пользователю
                 log.exception("Не удалось включить профиль приложения")

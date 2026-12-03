@@ -24,7 +24,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app.core import paths
+from app.core import paths, zapret2
 from app.core.batfile import Section, StrategySpec
 from app.core.probe import services
 from app.core.probe.autopick import Report
@@ -81,6 +81,7 @@ class Composition:
     swapped: dict[str, str] = field(default_factory=dict)
     # Сервисы, которым досталась чужая секция: они делят её с другим победителем.
     conflicts: list[str] = field(default_factory=list)
+    issue: str = ""
 
 
 def plan_from_winners(winners: dict[str, str]) -> MergePlan:
@@ -98,6 +99,11 @@ def kernel_flags(spec: StrategySpec) -> list[str]:
 
 def rule_sections(spec: StrategySpec) -> list[Section]:
     """Секции стратегии без флагов уровня ядра."""
+    if spec.engine == "winws2.exe":
+        return [
+            Section(args) for section in spec.sections
+            if (args := [arg for arg in section.args if not zapret2.is_global(arg)])
+        ]
     cleaned: list[Section] = []
     for section in spec.sections:
         args = [arg for arg in section.args if not arg.startswith(KERNEL_PREFIX)]
@@ -112,18 +118,26 @@ def merge_kernel_flags(specs: list[StrategySpec]) -> list[str]:
     Повторы убираются, порядок первого появления сохраняется: winws принимает
     порты в произвольном порядке, а так результат легче читать и сравнивать.
     """
+    winws2 = bool(specs and specs[0].engine == "winws2.exe")
+    shared = (
+        [arg for arg in zapret2.launch_args(specs[0])
+         if arg.partition("=")[0] not in zapret2.PORT_FLAGS]
+        if winws2 else []
+    )
     merged: dict[str, list[str]] = {}
 
     for spec in specs:
         for flag in kernel_flags(spec):
             name, _, value = flag.partition("=")
+            if winws2 and name not in zapret2.PORT_FLAGS:
+                continue
             ports = merged.setdefault(name, [])
             for raw in value.split(","):
                 token = raw.strip()
                 if token and token not in ports:
                     ports.append(token)
 
-    return [f"{name}={','.join(ports)}" for name, ports in merged.items() if ports]
+    return [*shared, *(f"{name}={','.join(ports)}" for name, ports in merged.items() if ports)]
 
 
 def selector(section: Section) -> tuple[str, ...]:
@@ -226,6 +240,35 @@ def _base_strategy(plan: MergePlan, specs: dict[str, StrategySpec]) -> StrategyS
     return specs[name]
 
 
+def _zapret2_targets(
+    rules: list[Section], effective: list[Section], service: str, hosts: list[str],
+) -> set[int]:
+    profiles = [
+        Section([]) if zapret2.template_name(rule) is not None else section
+        for rule, section in zip(rules, effective, strict=True)
+    ]
+    found = sections_for_service(profiles, service, hosts)
+    if DISCORD_MARK in service.lower():
+        found.update(
+            index for index, rule in enumerate(rules)
+            if any(arg.lower().startswith("--name=discord ") for arg in rule.args)
+        )
+    return found
+
+
+def _zapret2_environment(spec: StrategySpec) -> tuple[list[str], list[Section]]:
+    globals_ = [
+        arg for arg in zapret2.launch_args(spec) if arg.partition("=")[0] not in zapret2.PORT_FLAGS
+    ]
+    templates = [rule for rule in rule_sections(spec) if zapret2.template_name(rule) is not None]
+    return globals_, templates
+
+
+def _zapret2_selector(section: Section) -> tuple[str, ...]:
+    actions = set(zapret2.action_args(section))
+    return tuple(arg for arg in section.args if arg not in actions)
+
+
 def compose(
     plan: MergePlan, specs: list[StrategySpec], hosts: dict[str, list[str]]
 ) -> Composition:
@@ -234,8 +277,32 @@ def compose(
     base = _base_strategy(plan, by_name)
     sections = rule_sections(base)
 
+    if any(spec.engine != base.engine for spec in specs):
+        return Composition(base=base.name, issue="Выбранные стратегии используют разные ядра.")
+
+    winws2 = base.engine == "winws2.exe"
+    donor_rules = {}
+    effective = []
+    if winws2:
+        environment = _zapret2_environment(base)
+        eligible = {spec.name: rule_sections(spec) for spec in specs
+                    if _zapret2_environment(spec) == environment}
+        if len(eligible) < 2:
+            return Composition(
+                base=base.name, issue="У исходных стратегий отличаются Lua-настройки или шаблоны.",
+            )
+        try:
+            donor_rules = {
+                name: (rules, zapret2.resolve_sections(rules)) for name, rules in eligible.items()
+            }
+        except ValueError as error:
+            return Composition(base=base.name, issue=str(error))
+        effective = donor_rules[base.name][1]
     needed = {
-        service: sections_for_service(sections, service, hosts.get(service, []))
+        service: (
+            _zapret2_targets(sections, effective, service, hosts.get(service, [])) if winws2
+            else sections_for_service(sections, service, hosts.get(service, []))
+        )
         for service in plan.sources
     }
 
@@ -255,11 +322,23 @@ def compose(
     result: list[Section] = []
     for index, section in enumerate(sections):
         replacement = section
-        winner = owners.get(index, ("", base.name))[1]
-        if winner != base.name:
+        service, winner = owners.get(index, ("", base.name))
+        if winner != base.name and winner in by_name:
             donor = by_name[winner]
-            same_filter = (s for s in rule_sections(donor) if selector(s) == selector(section))
-            match = next(same_filter, None)
+            if winws2:
+                rules, resolved = donor_rules.get(winner, ([], []))
+                targets = _zapret2_targets(rules, resolved, service, hosts.get(service, []))
+                match = next(
+                    (rules[i] for i in sorted(targets)
+                     if _zapret2_selector(resolved[i]) == _zapret2_selector(effective[index])),
+                    None,
+                )
+                if match is None and service not in conflicts:
+                    conflicts.append(service)
+            else:
+                match = next(
+                    (s for s in rule_sections(donor) if selector(s) == selector(section)), None,
+                )
             if match is not None and match.args != section.args:
                 replacement = match
                 swapped[section.describe()] = winner
@@ -307,9 +386,9 @@ def is_merged(name: str) -> bool:
     return f"({MERGED_SUFFIX}" in name
 
 
-def _quoted(arg: str) -> str:
+def _quoted(arg: str, *, protect_cmd: bool = False) -> str:
     """Аргумент для .bat. Значение с пробелом без кавычек распалось бы на части."""
-    if not any(char.isspace() for char in arg):
+    if not any(char.isspace() or (protect_cmd and char in "<>&|") for char in arg):
         return arg
     flag, sep, value = arg.partition("=")
     return f'{flag}="{value}"' if sep else f'"{arg}"'
@@ -323,6 +402,8 @@ def to_bat(argv: list[str], plan: MergePlan, root: Path | None = None) -> str:
     апстрима, и она переживает обновление ядра наравне с пользовательскими.
     """
     root = root or paths.core_dir()
+    engine = paths.winws_exe(root).name
+    cwd = "%~dp0bin" if engine == "winws2.exe" else "%~dp0"
 
     lines = [
         "@echo off",
@@ -331,18 +412,18 @@ def to_bat(argv: list[str], plan: MergePlan, root: Path | None = None) -> str:
         f":: {plan.describe()}",
         ":: Её можно править руками — формат обычный.",
         "",
-        'cd /d "%~dp0"',
+        f'cd /d "{cwd}"',
         "",
         f'set "BIN={root / "bin"}\\"',
         "",
-        'start "zapret: %~n0" /min "%BIN%winws.exe" ^',
+        f'start "zapret: %~n0" /min "%BIN%{engine}" ^',
     ]
 
     # Каждая секция — своей строкой, как в оригинальных файлах сборки:
     # так командную строку можно читать и править глазами.
     chunks: list[list[str]] = [[]]
     for arg in argv:
-        chunks[-1].append(_quoted(arg))
+        chunks[-1].append(_quoted(arg, protect_cmd=engine == "winws2.exe"))
         if arg == "--new":
             chunks.append([])
 

@@ -47,18 +47,20 @@ def load_all(root: Path | None = None) -> list[StrategySpec]:
     """Разбирает все стратегии; нечитаемые пропускаются с записью в лог."""
     root = root or paths.core_dir()
     game_filter = gamefilter.load()
+    executable = paths.winws_exe(root)
     specs: list[StrategySpec] = []
 
     for path in discover(root):
         try:
-            specs.append(
-                parse_bat(
-                    path,
-                    root=root,
-                    game_filter_tcp=game_filter.tcp_value,
-                    game_filter_udp=game_filter.udp_value,
-                )
+            spec = parse_bat(
+                path,
+                root=root,
+                game_filter_tcp=game_filter.tcp_value,
+                game_filter_udp=game_filter.udp_value,
             )
+            if executable.is_file() and spec.engine != executable.name:
+                continue
+            specs.append(spec)
         except (BatParseError, OSError) as error:
             log.warning("Стратегия %s пропущена: %s", path.name, error)
 
@@ -74,12 +76,14 @@ def load_one(name: str, root: Path | None = None) -> StrategySpec | None:
 
     game_filter = gamefilter.load()
     try:
-        return parse_bat(
+        spec = parse_bat(
             path,
             root=root,
             game_filter_tcp=game_filter.tcp_value,
             game_filter_udp=game_filter.udp_value,
         )
+        executable = paths.winws_exe(root)
+        return None if executable.is_file() and spec.engine != executable.name else spec
     except (BatParseError, OSError) as error:
         log.warning("Стратегия %s не разобрана: %s", path.name, error)
         return None
@@ -122,10 +126,13 @@ def add(source: Path) -> Path:
         raise ValueError("ядро не установлено — складывать стратегию некуда")
 
     try:
-        spec = parse_bat(source)
+        spec = parse_bat(source, root=paths.core_dir())
     except BatParseError as error:
         raise ValueError(f"файл не похож на стратегию: {error}") from error
 
+    executable = paths.winws_exe()
+    if executable.is_file() and spec.engine != executable.name:
+        raise ValueError(f"стратегия для {spec.engine}, установлено ядро {executable.name}")
     if not spec.argv:
         raise ValueError("в файле нет ни одной команды winws — это не стратегия")
 

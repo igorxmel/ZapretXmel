@@ -201,10 +201,15 @@ class CoreUpdateWorker(QThread):
     done = pyqtSignal(str)
     failed = pyqtSignal(str)
 
-    def __init__(self, release: github.Release | None, destination: Path):
+    prepared = pyqtSignal(object)
+
+    def __init__(
+        self, release: github.Release | None, destination: Path, *, prepare_only: bool = False,
+    ):
         super().__init__()
         self._release = release
         self._destination = destination
+        self._prepare_only = prepare_only
 
     def run(self) -> None:
         try:
@@ -222,11 +227,14 @@ class CoreUpdateWorker(QThread):
             archive = self._destination / asset.name
             github.download(asset, archive, progress=self._on_download)
 
-            self.progress.emit("Проверяю и устанавливаю…")
-            version = install.install_core(archive, progress=self.progress.emit)
-
+            self.progress.emit("Проверяю архив…")
+            bundle = install.prepare_core(archive, progress=self.progress.emit)
             archive.unlink(missing_ok=True)
-            self.done.emit(version)
+            if self._prepare_only:
+                self.prepared.emit(bundle)
+            else:
+                version = install.install_prepared_core(bundle, progress=self.progress.emit)
+                self.done.emit(version)
         except Exception as error:  # noqa: BLE001 — обновление не должно ронять приложение
             log.exception("Обновление ядра не удалось")
             self.failed.emit(github.describe(error))

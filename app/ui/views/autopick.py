@@ -925,8 +925,8 @@ class AutoPickView(QWidget):
         if not composition.argv:
             self._verdict.setStyleSheet(f"color: {COLORS['warning']};")
             self._verdict.setText(
-                "Совместить не получится: эти сервисы обслуживает одна и та же секция "
-                "стратегии, и для неё можно выбрать только один способ обхода."
+                composition.issue
+                or "Не нашлось совместимых секций, которые можно заменить по итогам подбора."
             )
             return
 

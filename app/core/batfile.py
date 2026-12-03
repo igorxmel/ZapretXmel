@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+from app.core import paths
 
 # Кодировки, в которых Flowseal исторически сохранял .bat-файлы.
 _ENCODINGS = ("utf-8-sig", "utf-8", "cp1251", "cp866")
@@ -71,7 +73,11 @@ class Section:
     @property
     def methods(self) -> list[str]:
         """Способы обхода по отдельности: «fake,multisplit» → ["fake", "multisplit"]."""
-        return [part for part in self.desync.split(",") if part]
+        return [
+            *filter(None, self.desync.split(",")),
+            *(arg.partition("=")[2].split(":", 1)[0]
+              for arg in self.args if arg.startswith("--lua-desync=")),
+        ]
 
     @property
     def list_names(self) -> list[str]:
@@ -107,6 +113,7 @@ class StrategySpec:
     path: Path
     argv: list[str]
     sections: list[Section] = field(default_factory=list)
+    engine: str = "winws.exe"
 
     @property
     def is_empty(self) -> bool:
@@ -134,6 +141,8 @@ def _join_continuations(text: str) -> list[str]:
     buffer = ""
     for line in text.splitlines():
         stripped = line.rstrip()
+        if buffer and not stripped:
+            continue
         if stripped.endswith("^") and stripped.count('"') % 2 == 0:
             buffer += stripped[:-1]
             continue
@@ -145,6 +154,12 @@ def _join_continuations(text: str) -> list[str]:
     return logical
 
 
+def _engine_command(line: str) -> bool:
+    if line.lstrip().lower().startswith(("::", "rem ")):
+        return False
+    return any(token.text.lower().endswith(paths.WINWS_NAMES) for token in _tokenize(line))
+
+
 def _collect_vars(lines: list[str], root: Path, extra: dict[str, str]) -> dict[str, str]:
     """Собирает значения переменных из `set`-строк файла.
 
@@ -152,7 +167,7 @@ def _collect_vars(lines: list[str], root: Path, extra: dict[str, str]) -> dict[s
     """
     variables: dict[str, str] = {k.lower(): v for k, v in extra.items()}
     for line in lines:
-        if "winws.exe" in line.lower():
+        if _engine_command(line):
             break
         match = _SET_RE.match(line)
         if not match:
@@ -235,7 +250,7 @@ def _absolutize(token: Token, root: Path) -> str:
     if not sep:
         flag, value = "", text
 
-    if not value or ":" in value or value.startswith("\\\\"):
+    if flag == "--name" or not value or ":" in value or value.startswith("\\\\"):
         return text
 
     prefix = ""
@@ -244,6 +259,44 @@ def _absolutize(token: Token, root: Path) -> str:
 
     resolved = f"{prefix}{root / value}"
     return f"{flag}={resolved}" if sep else resolved
+
+
+def _youtube_ws_vars(root: Path, command: str) -> dict[str, str]:
+    if not re.search(r"%youtubews(?:options|profile)%", command, re.IGNORECASE):
+        return {}
+
+    service = read_bat(root / "service.bat").replace("\r\n", "\n")
+    settings = root / "utils" / "youtube_ws.enabled"
+    if settings.is_file():
+        match = re.search(
+            r"^mode=([a-z][a-z0-9-]*)\r?$", read_bat(settings), re.IGNORECASE | re.MULTILINE,
+        )
+        mode = match[1].lower() if match else "disabled"
+    else:
+        match = re.search(r'set "YoutubeWSRequestedMode=([a-z0-9-]+)"', service, re.IGNORECASE)
+        mode = match[1].lower() if match else "disabled"
+
+    modes = re.findall(
+        r'^call :youtube_ws_mode ([a-z0-9-]+)(?: "([^"]*)")?(?: "([^"]*)")?$',
+        service, re.IGNORECASE | re.MULTILINE,
+    )
+    actions, extra = next(
+        ((action, option) for name, action, option in modes if name.lower() == mode),
+        ("", ""),
+    )
+    if not actions:
+        return {}
+
+    variables = {}
+    for name in ("YoutubeWSOptions", "YoutubeWSProfile"):
+        match = re.search(rf'^set "{name}=(.+)"$', service, re.IGNORECASE | re.MULTILINE)
+        if not match:
+            raise BatParseError(f"service.bat: {name}")
+        variables[name.lower()] = match[1]
+    variables["youtubewsactions"] = actions
+    if extra:
+        variables["youtubewsoptions"] += " " + extra
+    return variables
 
 
 def parse_bat(
@@ -270,19 +323,32 @@ def parse_bat(
     }
     variables = _collect_vars(lines, root, extra)
 
-    command_line = next((ln for ln in lines if "winws.exe" in ln.lower()), None)
+    command_line = next((line for line in lines if _engine_command(line)), None)
     if command_line is None:
         raise BatParseError(f"{path.name}: не найден запуск winws.exe")
 
-    tokens = _tokenize(_expand(command_line, variables, root))
-    for index, token in enumerate(tokens):
-        if token.text.lower().endswith("winws.exe"):
-            tokens = tokens[index + 1 :]
+    launch = _tokenize(_expand(command_line, variables, root))
+    for _index, token in enumerate(launch):
+        engine = PureWindowsPath(token.text).name.lower()
+        if engine in paths.WINWS_NAMES:
             break
     else:
         raise BatParseError(f"{path.name}: не найден аргумент winws.exe")
 
-    argv = [_absolutize(token, root) for token in tokens]
+    cwd = root
+    if engine == "winws2.exe":
+        cwd = root / "bin"
+        variables.update(_youtube_ws_vars(root, command_line))
+    tokens = _tokenize(_expand(command_line, variables, root))
+    path_prefixes = (
+        "--lua-init=@", "--hostlist=", "--hostlist-exclude=", "--hostlist-auto=",
+        "--ipset=", "--ipset-exclude=",
+    )
+    argv = [
+        _absolutize(token, cwd)
+        if engine == "winws.exe" or token.text.startswith(path_prefixes) else token.text
+        for token in tokens[_index + 1 :]
+    ]
     argv = [arg for arg in argv if arg and arg != "^"]
 
     return StrategySpec(
@@ -290,6 +356,7 @@ def parse_bat(
         path=path,
         argv=argv,
         sections=split_sections(argv),
+        engine=engine,
     )
 
 

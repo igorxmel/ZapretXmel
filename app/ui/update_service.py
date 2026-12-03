@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from app.core import paths, telegram, updates
-from app.core.updater import github, selfupdate
+from app.core import foreign, paths, telegram, updates
+from app.core.updater import github, install, selfupdate
 from app.ui.workers import AppUpdateWorker, CoreUpdateWorker, Task, TelegramInstallWorker
 
 if TYPE_CHECKING:
@@ -156,7 +157,8 @@ class UpdateService(QObject):
             worker = AppUpdateWorker(release)
         elif source == updates.SOURCE_CORE:
             paths.ensure_dirs()
-            worker = CoreUpdateWorker(release, paths.downloads_dir())
+            worker = CoreUpdateWorker(release, paths.downloads_dir(), prepare_only=True)
+            worker.prepared.connect(self._install_prepared_core)
         elif source == updates.SOURCE_PROXY:
             worker = TelegramInstallWorker()
         else:
@@ -172,13 +174,27 @@ class UpdateService(QObject):
         worker.failed.connect(self._failed)
         self._publish(self._state)
         try:
-            if source == updates.SOURCE_CORE:
-                self._controller.stop()
             worker.start()
         except (OSError, RuntimeError) as error:
             worker.deleteLater()
             self._failed(str(error))
         return True
+
+    def _install_prepared_core(self, bundle: Path) -> None:
+        try:
+            if foreign.detect() is not None:
+                self._failed("Остановите чужую установку перед обновлением ядра.")
+                return
+            self._controller.stop()
+            self._message("Установка новой версии…")
+            task = Task(install.install_prepared_core, bundle)
+            task.setParent(self)
+            task.done.connect(self._done)
+            task.failed.connect(self._failed)
+            task.finished.connect(task.deleteLater)
+            task.start()
+        except (OSError, RuntimeError) as error:
+            self._failed(str(error))
 
     def _publish(self, state: UpdateState) -> None:
         observe = self._observe

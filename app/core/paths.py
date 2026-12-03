@@ -242,8 +242,16 @@ def core_utils() -> Path:
     return core_dir() / "utils"
 
 
-def winws_exe() -> Path:
-    return core_bin() / "winws.exe"
+WINWS_NAMES = ("winws.exe", "winws2.exe")
+
+
+def winws_exe(root: Path | None = None) -> Path:
+    directory = core_bin() if root is None else root / "bin"
+    for name in reversed(WINWS_NAMES):
+        executable = directory / name
+        if executable.is_file():
+            return executable
+    return directory / WINWS_NAMES[0]
 
 
 def ensure_dirs() -> None:

@@ -147,6 +147,7 @@ class Report:
     rechecked: list[str] = field(default_factory=list)
     resumed: int = 0
     timings: dict[str, float] = field(default_factory=dict)
+    engine: str = "winws.exe"
 
     @property
     def strategies(self) -> list[StrategyScore]:
@@ -436,6 +437,7 @@ class AutoPicker:
             else [service.name for service in chosen],
             planned=len(specs),
             timings=self._timings,
+            engine=paths.winws_exe().name,
         )
 
         try:
@@ -562,7 +564,7 @@ class AutoPicker:
 
         try:
             with self._timed("startup"):
-                ready = winws.wait_until_ready()
+                ready = winws.wait_until_ready(process)
             if not ready:
                 self._say(on_progress, f"  {spec.name}: процесс winws не появился")
                 return StrategyScore(name=spec.name, started=False)
@@ -640,11 +642,13 @@ def save_report(report: Report) -> Path:
     """Складывает отчёт в историю, чтобы можно было сравнить прогоны между собой."""
     paths.history_dir().mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = paths.history_dir() / f"autopick-{stamp}.json"
+    suffix = "-winws2" if report.engine == "winws2.exe" else ""
+    path = paths.history_dir() / f"autopick-{stamp}{suffix}.json"
 
     best = report.best
     payload = {
         "mode": report.mode,
+        "engine": report.engine,
         "started_at": report.started_at,
         "finished_at": report.finished_at,
         "cancelled": report.cancelled,
@@ -705,9 +709,14 @@ def load_history(limit: int = 20) -> list[dict]:
         return []
 
     entries: list[dict] = []
-    for path in sorted(directory.glob("autopick-*.json"), reverse=True)[:limit]:
+    engine = paths.winws_exe().name
+    for path in sorted(directory.glob("autopick-*.json"), reverse=True):
+        if len(entries) >= limit:
+            break
         try:
-            entries.append(json.loads(path.read_text(encoding="utf-8")))
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(entry, dict) and entry.get("engine", "winws.exe") == engine:
+                entries.append(entry)
         except (OSError, json.JSONDecodeError):
             continue
     return entries
@@ -717,7 +726,10 @@ def load_history(limit: int = 20) -> list[dict]:
 
 
 def progress_file() -> Path:
-    return paths.data_dir() / PROGRESS_NAME
+    name = PROGRESS_NAME
+    if paths.winws_exe().name == "winws2.exe":
+        name = "autopick-progress-winws2.json"
+    return paths.data_dir() / name
 
 
 def save_progress(report: Report, strategies: list[str]) -> None:

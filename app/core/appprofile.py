@@ -40,7 +40,7 @@ from pathlib import Path
 
 import psutil
 
-from app.core import paths
+from app.core import paths, zapret2
 from app.core.batfile import Section, StrategySpec
 
 log = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ class Program:
 
 # Не то, что человек хочет пропустить через обход: службы Windows, сама программа,
 # winws. Их видно в списке среди прочего, и они только мешают найти нужное.
-_HIDDEN_NAMES = frozenset({"winws.exe", "zapretxmel.exe", "python.exe", "pythonw.exe"})
+_HIDDEN_NAMES = frozenset({*paths.WINWS_NAMES, "zapretxmel.exe", "python.exe", "pythonw.exe"})
 
 
 def _is_hidden(exe: str, name: str) -> bool:
@@ -421,8 +421,59 @@ def desync_args(section: Section) -> list[str]:
     ]
 
 
+def _zapret2_profile(profile: Profile, spec: StrategySpec) -> list[str]:
+    if profile.is_empty:
+        raise ValueError("Укажите адреса и порты профиля приложения.")
+    sections = zapret2.resolve_sections(spec.sections)
+    global_args = [arg for arg in zapret2.launch_args(spec)
+                   if not arg.startswith("--wf-") or arg.startswith("--wf-tcp-empty=")]
+    ipset = ipset_file(profile)
+    rules: list[list[str]] = []
+    for protocol, ports in (("tcp", profile.tcp_ports), ("udp", profile.udp_ports)):
+        if not ports:
+            continue
+        name = f"--name=GameFilter {protocol.upper()}"
+        candidates = [
+            (original, section) for original, section in zip(spec.sections, sections, strict=True)
+            if zapret2.template_name(original) is None
+            and any(arg.startswith(f"--filter-{protocol}=") for arg in section.args)
+            and any(arg.startswith("--lua-desync=") for arg in section.args)
+        ]
+        selected = next(
+            (section for original, section in candidates if name in original.args), None,
+        )
+        if selected is None:
+            selected = next(
+                (section for _, section in reversed(candidates)
+                 if not any(arg.startswith("--hostlist=") or arg.startswith("--hostlist-domains=")
+                            for arg in section.args)),
+                None,
+            )
+        if selected is None:
+            raise ValueError(f"В стратегии «{spec.name}» нет общего правила {protocol.upper()}.")
+
+        port_list = ",".join(map(str, ports))
+        actions = zapret2.action_args(selected)
+        global_args.append(f"--wf-{protocol}-out={port_list}")
+        if any(arg.startswith("--in-range=") and arg != "--in-range=x" for arg in actions):
+            global_args.append(f"--wf-{protocol}-in={port_list}")
+        rules.append([f"--filter-{protocol}={port_list}", f"--ipset={ipset}", *actions])
+
+    if not rules:
+        raise ValueError("У профиля нет портов для запуска.")
+    write_ipset(profile)
+    argv = global_args
+    for index, rule in enumerate(rules):
+        if index:
+            argv.append("--new")
+        argv.extend(rule)
+    return argv
+
+
 def to_argv(profile: Profile, spec: StrategySpec) -> list[str]:
     """Собирает командную строку для отдельного экземпляра winws."""
+    if spec.engine == "winws2.exe":
+        return _zapret2_profile(profile, spec)
     template = pick_template(spec)
     if template is None:
         raise ValueError(f"в стратегии «{spec.name}» нет ни одной секции")
@@ -464,6 +515,7 @@ def as_spec(profile: Profile, spec: StrategySpec) -> StrategySpec:
         path=profile_file(profile.name),
         argv=argv,
         sections=[Section(part) for part in _split_sections(argv)],
+        engine=spec.engine,
     )
 
 

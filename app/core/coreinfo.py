@@ -68,14 +68,14 @@ def read_version(root: Path | None = None) -> str:
 def is_present(root: Path | None = None) -> bool:
     """Ядро считается установленным, когда на месте winws и хотя бы одна стратегия."""
     root = root or paths.core_dir()
-    return (root / "bin" / "winws.exe").exists() and bool(strategies.discover(root))
+    return paths.winws_exe(root).is_file() and bool(strategies.discover(root))
 
 
 def describe(root: Path | None = None) -> CoreInfo:
     root = root or paths.core_dir()
     count = len(strategies.discover(root))
     return CoreInfo(
-        present=bool(count) and (root / "bin" / "winws.exe").exists(),
+        present=bool(count) and paths.winws_exe(root).is_file(),
         version=read_version(root),
         strategy_count=count,
         path=root,

@@ -68,7 +68,7 @@ def check(spec: StrategySpec, exe: Path | None = None) -> str:
         try:
             done = subprocess.run(  # noqa: S603 — winws из нашей сборки ядра
                 [str(exe), *spec.argv, f"--wf-save={saved}"],
-                cwd=str(exe.parent.parent),
+                cwd=str(exe.parent if exe.name.lower() == "winws2.exe" else exe.parent.parent),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

@@ -109,7 +109,8 @@ def score(passed: int, total: int) -> float:
 
 
 def _file():
-    return paths.data_dir() / FILENAME
+    name = "stability-winws2.json" if paths.winws_exe().name == "winws2.exe" else FILENAME
+    return paths.data_dir() / name
 
 
 def fingerprint(strategy: str) -> str:

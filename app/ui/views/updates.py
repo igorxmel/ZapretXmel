@@ -939,5 +939,5 @@ class UpdatesView(QWidget):
             resume = self._auto_resume
             self._auto_broke(message)
             # Установка не удалась, но старое ядро на месте: обход надо вернуть.
-            if resume:
+            if resume and not self.controller.status.is_active:
                 self.controller.start_after_core_update()
