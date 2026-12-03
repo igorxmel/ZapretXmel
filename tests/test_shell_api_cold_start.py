@@ -300,12 +300,13 @@ def test_all_post_routes_empty_and_invalid_payloads_never_500(
             assert status != 500, f"POST {action} упал с 500 на {payload!r}: {data}"
 
 
-def test_nonfinite_json_and_large_payload_limits(cold_shell) -> None:
+def test_nonfinite_json_and_large_payload_limits(cold_shell, monkeypatch) -> None:
     """NaN/Infinity отклоняются с 400, а длинный problem (>4096 байт) проходит лимит."""
     for bad in (b'{"scale": NaN}', b'{"scale": Infinity}', b'{"limit": -Infinity}'):
         status, _ = _http_call(cold_shell.app, cold_shell.server, "POST", "set-ui-scale", bad)
         assert status == 400
 
+    monkeypatch.setattr(cold_shell.api.actions, "_choose_file", lambda *_a, **_kw: None)
     long_problem = "Проблема с соединением " * 120  # > 5000 байт UTF-8, < 3000 символов
     assert len(long_problem) <= 3000
     assert len(long_problem.encode("utf-8")) > 4096
@@ -317,6 +318,8 @@ def test_nonfinite_json_and_large_payload_limits(cold_shell) -> None:
         {"problem": long_problem},
     )
     assert status == 200 and "operationId" in data
+    operation = _pump_operation(cold_shell.app, cold_shell.server, data["operationId"])
+    assert operation["state"] == "cancelled"
 
 
 def test_cold_start_autopick_services_and_dpi(
