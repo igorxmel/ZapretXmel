@@ -30,6 +30,66 @@ from app.ui.theme.tokens import COLORS, SPACE
 DIALOG_WIDTH = 460
 
 
+def _luminance(color: str) -> float:
+    channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+              for value in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _readable(background: str, preferred: str) -> str:
+    light = _luminance(background)
+
+    def contrast(text: str) -> float:
+        other = _luminance(text)
+        return (max(light, other) + 0.05) / (min(light, other) + 0.05)
+
+    return preferred if contrast(preferred) >= 4.5 else max(
+        ("#000000", "#ffffff"), key=contrast,
+    )
+
+
+def _dialog_stylesheet(appearance: dict[str, str | int]) -> str:
+    bg = str(appearance.get("background", COLORS["bg"]))
+    default_header = bg if "background" in appearance else COLORS["sidebar"]
+    default_surface = bg if "background" in appearance else COLORS["elevated"]
+    header = str(appearance.get("header", default_header))
+    surface = str(appearance.get("surface", default_surface))
+    border = str(appearance.get("border", COLORS["border_strong"]))
+    accent = str(appearance.get("accent", COLORS["accent"]))
+    text = str(appearance.get("foreground", COLORS["text"]))
+    muted = str(appearance.get("muted", COLORS["text_muted"]))
+    radius = int(appearance.get("buttonRadius", SPACE["sm"]))
+    danger = COLORS["danger"]
+    return f"""
+        QDialog#ShellDialog {{ background: {bg}; }}
+        QFrame#WindowFrame {{ background: {bg}; border-color: {border}; }}
+        QWidget#TitleBar {{ background: {header}; border-color: {border}; }}
+        QLabel#TitleCaption, QPushButton#CaptionButton {{ color: {_readable(header, text)}; }}
+        QPushButton#CaptionButton:hover {{
+            background: {surface}; color: {_readable(surface, text)};
+        }}
+        QLabel#DialogText {{ color: {_readable(bg, text)}; }}
+        QLabel#Muted {{ color: {_readable(bg, muted)}; }}
+        QPushButton, QLineEdit {{
+            background: {surface}; color: {_readable(surface, text)};
+            border: 1px solid {border}; border-radius: {radius}px;
+        }}
+        QPushButton:hover, QPushButton:focus, QLineEdit:focus {{ border-color: {accent}; }}
+        QPushButton#CaptionButton {{ border: none; border-radius: 0; background: transparent; }}
+        QPushButton#Primary, QPushButton#Primary:hover {{
+            background: {accent}; color: {_readable(accent, text)}; border-color: {accent};
+        }}
+        QPushButton#Primary:focus {{ border-color: {_readable(accent, text)}; }}
+        QPushButton#Danger {{
+            color: {_readable(surface, danger)}; border-color: {danger};
+        }}
+        QPushButton#Danger:hover {{
+            background: {danger}; color: {_readable(danger, text)}; border-color: {danger};
+        }}
+    """
+
+
 class Dialog(QDialog):
     """Модальное окно с вопросом и своими кнопками.
 
@@ -45,12 +105,19 @@ class Dialog(QDialog):
         text: str,
         details: str = "",
         tone: str = "",
+        *,
+        appearance: dict[str, str | int] | None = None,
     ):
         super().__init__(parent)
+        appearance = appearance or {}
+        self._action_alignment = appearance.get("actionAlignment", "right")
+        if appearance:
+            self.setObjectName("ShellDialog")
+            self.setStyleSheet(_dialog_stylesheet(appearance))
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.setFixedWidth(DIALOG_WIDTH)
+        self.setFixedWidth(int(appearance.get("width", DIALOG_WIDTH)))
 
         self._answer: str = ""
 
@@ -65,12 +132,12 @@ class Dialog(QDialog):
         inner = QVBoxLayout(frame)
         inner.setContentsMargins(0, 0, 0, 0)
         inner.setSpacing(0)
-        inner.addWidget(TitleBar(self, title, compact=True))
+        caption = "ZapretXmel" if appearance else ""
+        inner.addWidget(TitleBar(self, title, compact=True, caption=caption))
 
         body = QVBoxLayout()
-        body.setContentsMargins(
-            SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"]
-        )
+        padding = int(appearance.get("padding", SPACE["lg"]))
+        body.setContentsMargins(padding, padding, padding, padding)
         body.setSpacing(SPACE["md"])
         inner.addLayout(body)
 
@@ -78,7 +145,10 @@ class Dialog(QDialog):
         headline.setObjectName("DialogText")
         headline.setWordWrap(True)
         if tone:
-            headline.setStyleSheet(f"color: {COLORS[tone]};")
+            color = COLORS[tone]
+            if appearance:
+                color = _readable(str(appearance.get("background", COLORS["bg"])), color)
+            headline.setStyleSheet(f"color: {color};")
         body.addWidget(headline)
 
         if details:
@@ -95,7 +165,8 @@ class Dialog(QDialog):
 
         self._buttons = QHBoxLayout()
         self._buttons.setSpacing(SPACE["sm"])
-        self._buttons.addStretch(1)
+        if self._action_alignment != "stretch":
+            self._buttons.addStretch(1)
         body.addLayout(self._buttons)
 
     def insert_widget(self, widget: QWidget) -> None:
@@ -113,7 +184,10 @@ class Dialog(QDialog):
         elif primary:
             button.setObjectName("Primary")
         button.clicked.connect(lambda: self._answer_with(label))
-        self._buttons.addWidget(button)
+        if self._action_alignment == "left":
+            self._buttons.insertWidget(self._buttons.count() - 1, button)
+        else:
+            self._buttons.addWidget(button, int(self._action_alignment == "stretch"))
 
     def _answer_with(self, label: str) -> None:
         self._answer = label
@@ -145,9 +219,12 @@ def confirm(
     action: str = "Продолжить",
     danger: bool = False,
     on_top: bool = False,
+    appearance: dict[str, str | int] | None = None,
 ) -> bool:
     """Спрашивает подтверждение. Кнопка согласия названа своим действием."""
-    dialog = Dialog(parent, title, text, details, tone="danger" if danger else "")
+    dialog = Dialog(
+        parent, title, text, details, tone="danger" if danger else "", appearance=appearance,
+    )
     if on_top:
         dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     dialog.add_action("Отмена")

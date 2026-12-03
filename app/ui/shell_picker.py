@@ -463,6 +463,7 @@ class ShellPicker(QDialog):
         if start_demo(
             QApplication.instance(), self._window, routes=package.routes, open_webview=True,
             automatic=automatic, on_ready=on_ready, titlebar=package.titlebar,
+            dialog_style=package.dialogs,
         ):
             self._status.setText("Открывается оболочка…")
             self.close()

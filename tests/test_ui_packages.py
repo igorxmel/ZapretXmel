@@ -211,3 +211,31 @@ def test_legacy_catalog_package_loads_without_app_compatibility(tmp_path):
     assert load_desktop_package(catalog, "console").compatibility is None
     with pytest.raises(PackageError, match="appCompatibility"):
         load_preview_package(catalog / "console")
+
+@pytest.mark.parametrize("style", [
+    {"background": "#121212; padding: 0"},
+    {"width": 0},
+    {"buttonRadius": True},
+    {"actionAlignment": "hidden"},
+    {"text": "Подменить текст подтверждения"},
+])
+def test_preview_rejects_unsupported_dialog_styles(tmp_path, style):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    manifest_path = package / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["dialogs"] = style
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(PackageError, match="dialogs"):
+        load_preview_package(package)
+
+
+def test_preview_passes_dialog_style_to_the_package(tmp_path):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    manifest_path = package / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    style = {"background": "#172238", "width": 520, "actionAlignment": "stretch"}
+    manifest["dialogs"] = style
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert load_preview_package(package).dialogs == style

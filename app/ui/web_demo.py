@@ -43,10 +43,10 @@ class UiApi(QObject):
 
     requested = pyqtSignal(str, object, object)
 
-    def __init__(self, window):
+    def __init__(self, window, dialog_style: dict[str, str | int] | None = None):
         super().__init__(window)
         self.window = window
-        self.actions = ShellActions(window)
+        self.actions = ShellActions(window, dialog_style)
         self.closed = False
         self.requested.connect(self._dispatch)
 
@@ -343,6 +343,7 @@ def start_demo(
     automatic: bool = False, on_ready: Callable[[], None] | None = None,
     package_name: str = "console", preview: bool = False,
     titlebar: dict[str, str | int] | None = None,
+    dialog_style: dict[str, str | int] | None = None,
 ) -> bool:
     def report_error(message: str) -> None:
         if automatic:
@@ -353,7 +354,7 @@ def start_demo(
 
             dialogs.tell(window, "Оболочки сообщества", message)
 
-    api = UiApi(window)
+    api = UiApi(window, dialog_style)
     try:
         if routes is None:
             routes = ui_packages.load_package(paths.assets_dir() / "web-ui-demo", package_name)

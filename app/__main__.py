@@ -415,7 +415,7 @@ def main() -> int:
         else:
             start_demo(
                 app, window, routes=package.routes, open_webview=True,
-                preview=True, titlebar=package.titlebar,
+                preview=True, titlebar=package.titlebar, dialog_style=package.dialogs,
             )
     elif demo:
         from app.ui.web_demo import start_demo

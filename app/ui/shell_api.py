@@ -106,7 +106,8 @@ class ApiError(Exception):
 
 
 class ShellActions:
-    def __init__(self, window):
+    def __init__(self, window, dialog_style: dict[str, str | int] | None = None):
+        self._dialog_style = dialog_style or {}
         self.window = window
         self.controller = window.controller
         self._record_apps: dict[str, appprofile.Program] = {}
@@ -122,11 +123,17 @@ class ShellActions:
         self._catalog_result: dict = {}
         self._catalog_job: tuple[Future, Callable[[Any], None]] | None = None
 
+    def _confirm(self, *args, **kwargs) -> bool:
+        if self._dialog_style:
+            kwargs["appearance"] = self._dialog_style
+        return dialogs.confirm(*args, **kwargs)
+
     def capabilities(self, _payload: dict) -> dict:
         return {
             "api": ui_packages.API_VERSION,
             "appVersion": ui_packages.APP_VERSION,
             "features": list(ui_packages.FEATURE_LABELS),
+            "dialogStyle": ui_packages.DIALOG_STYLE_VERSION,
             "get": sorted({"state", "strategies", "preferences", *READ_ACTIONS}),
             "post": sorted({"select-strategy", "set-bypass", "set-proxy", *WRITE_ACTIONS}),
             "nativeSections": list(NATIVE_SECTIONS),
@@ -635,7 +642,7 @@ class ShellActions:
             raise ApiError(409, "Сначала остановите профиль.")
 
         def remove(ensure_current, _notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Удалить профиль", f"Удалить профиль «{profile.name}»?",
                 "Вернуть его можно только новой записью.", action="Удалить",
                 danger=True, on_top=True,
@@ -735,7 +742,7 @@ class ShellActions:
             raise ApiError(409, reason)
 
         def start(ensure_current, _notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Починить", "Подобрать рабочую стратегию и включить её?",
                 "Во время проверки обход остановится. Если подходящей стратегии нет, "
                 "ZapretXmel восстановит прежнее состояние.",
@@ -757,7 +764,7 @@ class ShellActions:
                 return {"state": "cancelled"}
             if path.suffix.casefold() != ".bat":
                 raise ApiError(400, "Выберите файл стратегии (.bat).")
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Добавить стратегию", "Добавить выбранный файл?",
                 "Используйте собственные стратегии или файлы из проверенного источника.",
                 action="Добавить", on_top=True,
@@ -802,7 +809,7 @@ class ShellActions:
 
     def clear_discord(self, _payload: dict) -> dict:
         def clear(ensure_current, notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Кеш Discord", "Очистить кеш Discord?",
                 "Если Discord запущен, программа закроет его перед очисткой.",
                 action="Очистить", on_top=True,
@@ -822,7 +829,7 @@ class ShellActions:
 
     def support_report(self, _payload: dict) -> dict:
         def collect(ensure_current, notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Отчёт о проблеме", "Передать обезличенный отчёт в оболочку?",
                 action="Собрать отчёт", on_top=True,
             ):
@@ -915,7 +922,7 @@ class ShellActions:
         def change(ensure_current, _notify):
             current = service.policy
             enabling = (auto and not current.auto) or (testing and not current.testing)
-            if enabling and not dialogs.confirm(
+            if enabling and not self._confirm(
                 None, "Политика обновлений", "Применить новые параметры обновления?",
                 "Автообновление может ставить релизы без вопросов. Тестовые сборки "
                 "могут работать нестабильно и автоматически не устанавливаются.",
@@ -935,7 +942,7 @@ class ShellActions:
             raise ApiError(404, "Резервная копия ядра отсутствует.")
 
         def rollback(ensure_current, _notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Откат ядра", f"Восстановить ядро «{backup.version}»?",
                 "На время отката обход остановится.",
                 action="Восстановить", on_top=True,
@@ -957,7 +964,7 @@ class ShellActions:
         def change(ensure_current, notify):
             details = ("Применится секция из сборки Flowseal." if enabled
                        else "Секция ZapretXmel удалится.")
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Системный файл hosts", "Изменить секцию ZapretXmel в файле hosts?", details,
                 action="Применить", on_top=True,
             ):
@@ -1042,7 +1049,7 @@ class ShellActions:
         program = self._record_apps[key]
 
         def start(ensure_current, _notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Запись профиля", f"Записать соединения «{program.title}»?",
                 "Точки соединений сохраняются локально. Запись можно остановить в любой момент.",
                 action="Начать запись", on_top=True,
@@ -1148,6 +1155,7 @@ class ShellActions:
             dialog = dialogs.Dialog(
                 None, "Ключ диагностики", f"Введите ключ для {provider.label}.",
                 "Ключ хранится в защищённом хранилище Windows.",
+                appearance=self._dialog_style,
             )
             dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
             field = QLineEdit()
@@ -1195,7 +1203,7 @@ class ShellActions:
         problem = telegram.redact(problem)
 
         def analyze(ensure_current, notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Диагностика с ИИ", f"Отправить диагностический снимок в {provider.label}?",
                 "Будут отправлены обезличенные данные диагностики и ваше описание. "
                 "Запрос может учитываться в тарифе поставщика.",
@@ -1225,7 +1233,7 @@ class ShellActions:
 
         def history(ensure_current, _notify):
             action = "Очистить" if clear else "Показать"
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "История диагностики", f"{action} историю разборов?",
                 action=action, danger=clear, on_top=True,
             ):
@@ -1294,7 +1302,7 @@ class ShellActions:
             raise ApiError(400, "Укажите enabled как true или false.")
 
         def change(ensure_current, _notify):
-            if enabled and not dialogs.confirm(
+            if enabled and not self._confirm(
                 None, "Автозапуск Windows", "Запускать ZapretXmel вместе с Windows?",
                 action="Включить", on_top=True,
             ):
@@ -1422,7 +1430,7 @@ class ShellActions:
         def change(ensure_current, _notify):
             if self.controller.settings.ui_scale == scale:
                 return {"state": "done"}
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Масштаб интерфейса", "Применить масштаб и перезапустить ZapretXmel?",
                 action="Перезапустить", on_top=True,
             ):
@@ -1539,7 +1547,7 @@ class ShellActions:
                 notify(state="running")
                 return {"state": "done", "fileCount": settings.export_backup(path)}
             path = self._choose_file("Загрузить настройки", "Архив (*.zip)")
-            if path is None or not dialogs.confirm(
+            if path is None or not self._confirm(
                 None, "Загрузить настройки", "Загружайте только свой архив.",
                 "Настройки и одноимённые файлы будут заменены. Стратегии из архива "
                 "могут запускаться с правами администратора.",
@@ -1577,7 +1585,7 @@ class ShellActions:
 
         def install(ensure_current, notify):
             title = {"app": "программу", "core": "ядро", "proxy": "прокси"}[component]
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Установка обновления", f"Обновить {title}?",
                 "Во время установки возможен краткий перерыв в работе.",
                 action="Обновить", on_top=True,
@@ -1613,7 +1621,7 @@ class ShellActions:
             raise ApiError(409, "Нет подготовленного обновления.")
 
         def restart(ensure_current, _notify):
-            if not dialogs.confirm(
+            if not self._confirm(
                 None, "Перезапуск ZapretXmel", f"Запустить версию {version}?",
                 action="Перезапустить", on_top=True,
             ):

@@ -13,6 +13,7 @@ from app import __version__ as APP_VERSION
 from app.core.updater.github import parse_version
 
 API_VERSION = 1
+DIALOG_STYLE_VERSION = 1
 _RELEASE_NUMBER = r"(?:0|[1-9][0-9]*)"
 _APP_VERSION_RE = re.compile(rf"{_RELEASE_NUMBER}(?:\.{_RELEASE_NUMBER}){{2}}(?:-rc\.[1-9][0-9]*)?")
 MIME = {
@@ -52,6 +53,7 @@ class UiPackage:
     missing: tuple[str, ...]
     titlebar: dict[str, str | int] = field(default_factory=dict)
     compatibility: AppCompatibility | None = None
+    dialogs: dict[str, str | int] = field(default_factory=dict)
 
 
 def _app_compatibility(manifest: dict) -> AppCompatibility | None:
@@ -88,6 +90,25 @@ def _titlebar(manifest: dict) -> dict[str, str | int]:
         )
         if not valid:
             raise PackageError(f"Недопустимое значение titlebar.{key}.")
+    return style
+
+
+def _dialog_style(manifest: dict) -> dict[str, str | int]:
+    style = manifest.get("dialogs", {})
+    colors = {"background", "foreground", "muted", "header", "border", "surface", "accent"}
+    ranges = {"width": (360, 720), "padding": (12, 32), "buttonRadius": (0, 20)}
+    if not isinstance(style, dict) or style.keys() - (colors | ranges.keys() | {"actionAlignment"}):
+        raise PackageError("Неизвестный параметр в dialogs.")
+    for key, value in style.items():
+        if key in ranges:
+            low, high = ranges[key]
+            valid = type(value) is int and low <= value <= high
+        elif key == "actionAlignment":
+            valid = value in ("left", "right", "stretch")
+        else:
+            valid = isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+        if not valid:
+            raise PackageError(f"Недопустимое значение dialogs.{key}.")
     return style
 
 
@@ -235,4 +256,4 @@ def _assemble_package(
         remaining -= len(data)
         routes["/" + file] = (mime, data)
     routes["/"] = routes["/index.html"]
-    return UiPackage(routes, missing, _titlebar(manifest), compatibility)
+    return UiPackage(routes, missing, _titlebar(manifest), compatibility, _dialog_style(manifest))

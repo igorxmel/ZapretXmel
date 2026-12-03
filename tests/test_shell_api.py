@@ -276,3 +276,29 @@ def test_api_rejects_non_catalog_fake_packet_path():
     with pytest.raises(ApiError) as failure:
         actions.set_fake_packet({"slot": slot, "source": "../outside"})
     assert failure.value.status == 400
+
+
+
+@pytest.mark.parametrize("appearance", [{}, {"background": "#101827", "width": 520}])
+def test_shell_confirmation_uses_only_the_current_session_style(monkeypatch, appearance):
+    callbacks, confirmations = [], []
+    monkeypatch.setattr(shell_api, "QTimer", SimpleNamespace(
+        singleShot=lambda _delay, callback: callbacks.append(callback),
+    ))
+
+    def decline(*args, **kwargs):
+        confirmations.append((args, kwargs))
+        return False
+
+    monkeypatch.setattr(shell_api.dialogs, "confirm", decline)
+    window = SimpleNamespace(controller=SimpleNamespace(picking=False), _program_idle=lambda: True)
+    actions = ShellActions(window, appearance)
+    accepted = actions.clear_discord({})
+    assert actions.capabilities({})["dialogStyle"] == 1
+    callbacks.pop()()
+    operation = actions.operation_status({})["operation"]
+    assert operation["id"] == accepted["operationId"] and operation["state"] == "cancelled"
+    args, kwargs = confirmations[0]
+    assert args[1] == "Кеш Discord"
+    assert kwargs["action"] == "Очистить"
+    assert kwargs.get("appearance", {}) == appearance
