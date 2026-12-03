@@ -96,7 +96,8 @@ Windows, переключается без перезапуска. Вид кар
 добавить одобренный интерфейс из каталога и сделать его основным окном.
 Стандартный вид можно вернуть из панели оболочки или меню в трее.
 Авторам доступна [документация оболочек](https://github.com/igorxmel/ZapretXmel/blob/community-ui/docs/ui-api.md)
-с родмапом разработки, справочником UI API и инструкцией по отправке PR.
+с родмапом разработки, справочником UI API, настройками оформления диалогов
+и инструкцией по отправке PR.
 
 <details>
 <summary><b>Ещё экраны</b> — подбор стратегии, диагностика, стратегии, обновления</summary>
@@ -163,7 +164,8 @@ scoop install xmel/zapretxmel
 > место, чтобы спрятать что угодно. Проверить скачанное можно хешем, он ниже.
 
 Ядро zapret внутрь не вшито: при первом запуске оно скачивается из официальных релизов
-Flowseal. Так вы всегда получаете актуальную сборку, а не ту, что была на момент нашей.
+Flowseal. Поддерживаются свежие сборки на zapret2 (`winws2.exe`) и прежние
+сборки на `winws.exe`. При обновлении можно вернуться к резервной копии ядра.
 
 Обновляется программа сама — в разделе «Обновления». Поставленная через Scoop — командой
 `scoop update zapretxmel`.
@@ -227,7 +229,7 @@ certutil -hashfile ZapretXmel-Windows-Setup.exe SHA256
 
 | Часть | Откуда |
 |---|---|
-| Ядро | [bol-van/zapret](https://github.com/bol-van/zapret) в сборке [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) |
+| Ядро | [zapret2](https://github.com/bol-van/zapret2) и [zapret](https://github.com/bol-van/zapret) в сборках [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) |
 | Прокси для Telegram | [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) |
 | Хосты для проверки DPI | [hyperion-cs/dpi-checkers](https://github.com/hyperion-cs/dpi-checkers) |
 
