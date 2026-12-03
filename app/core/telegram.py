@@ -366,7 +366,7 @@ def has_clients(port: int | None = None) -> bool:
     port = port or configured_port()
     try:
         connections = psutil.net_connections(kind="tcp")
-    except (psutil.AccessDenied, OSError):
+    except (psutil.Error, OSError, RuntimeError):
         log.debug("Список соединений недоступен")
         return False
 
