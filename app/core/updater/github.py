@@ -179,7 +179,7 @@ def _latest_from_site(repo: str, timeout: int) -> Release:
     """Последний релиз со страниц сайта: у них нет лимита на запросы к API.
 
     Описания, даты и хешей здесь нет. Файлы те же и по HTTPS, а программа дополнительно
-    сверяет себя с `ZapretXmel.exe.sha256`.
+    сверяет скачанную сборку с её файлом `.sha256`.
     """
     headers = {"User-Agent": USER_AGENT}
     response = requests.get(

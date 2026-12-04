@@ -1,8 +1,6 @@
 """Сборка распространяемой версии — в двух вариантах.
 
 - `ZapretXmel-Windows-Portable.exe` — переносная: один файл, кладётся куда угодно.
-  Рядом — она же под прежним именем `ZapretXmel.exe`: по нему ищут обновление
-  версии до 0.4.0.
 - `ZapretXmel-Windows-Setup.exe` — установщик (Inno Setup) поверх сборки папкой. Она
   запускается вдвое быстрее: ей не нужно при каждом запуске распаковывать
   полсотни мегабайт во временную папку под проверкой антивируса.
@@ -300,12 +298,10 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(directory, ignore_errors=True)
 
     # Сама сборка называется ZapretXmel.exe — это имя видно в диспетчере задач.
-    # В релиз она уходит под именем с системой и копией под прежним.
+    # В релиз она уходит под именем с системой.
     webview_host = build_webview_host()
-    legacy = build(webview_host=webview_host)
-    portable = DIST / f"{PORTABLE_NAME}.exe"
-    shutil.copyfile(legacy, portable)
-    built = [portable, legacy]
+    portable = build(webview_host=webview_host).replace(DIST / f"{PORTABLE_NAME}.exe")
+    built = [portable]
     if not portable_only:
         built.append(build_installer(build(onedir=True, webview_host=webview_host).parent))
 
@@ -319,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     print("Выкладывать в релиз нужно все файлы вместе с .sha256.")
     print(
         f"Имена менять нельзя — самообновление ищет ровно «{PORTABLE_NAME}.exe», "
-        f"«{SETUP_NAME}.exe» и, в версиях до 0.4.0, «{NAME}.exe»."
+        f"или «{SETUP_NAME}.exe»."
     )
     return 0
 

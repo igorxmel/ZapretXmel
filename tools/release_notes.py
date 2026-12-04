@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -31,13 +32,26 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 from app.core.changelog import section  # noqa: E402
 
 
+def release_title(version: str, notes: str) -> str:
+    """Название получает только стабильный минорный релиз с именем в первой строке."""
+    version = version.removeprefix("v")
+    tag = f"v{version}"
+    if re.fullmatch(r"[0-9]+\.[1-9][0-9]*\.0", version):
+        opening = notes.partition("\n")[0]
+        named = re.match(r"^\*\*([^*]+)\*\* — ", opening)
+        if named and (name := named[1].strip()):
+            return f"{tag} — {name}"
+    return tag
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Описание релиза из CHANGELOG.md")
     parser.add_argument("version", help="номер версии, например 0.1.6")
     parser.add_argument("-o", "--output", type=Path, help="записать в файл")
+    parser.add_argument("--title-output", type=Path, help="записать заголовок релиза в файл")
     arguments = parser.parse_args()
 
-    version = arguments.version.lstrip("v")
+    version = arguments.version.removeprefix("v")
     if not CHANGELOG.exists():
         raise SystemExit(f"нет файла {CHANGELOG}")
 
@@ -53,6 +67,8 @@ def main() -> int:
         print(f"описание сохранено: {arguments.output}")
     else:
         print(notes)
+    if arguments.title_output:
+        arguments.title_output.write_text(release_title(version, notes), encoding="utf-8")
 
     return 0
 
