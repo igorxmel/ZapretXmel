@@ -9,6 +9,8 @@
 
 ## 1.0.0
 
+**Переход на zapret2** — поддержка нового ядра с возможностью отката к предыдущему.
+
 ### Добавлено
 
 - Поддержка [Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0)

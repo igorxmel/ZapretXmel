@@ -33,10 +33,10 @@ from app.core.changelog import section  # noqa: E402
 
 
 def release_title(version: str, notes: str) -> str:
-    """Название получает только стабильный минорный релиз с именем в первой строке."""
+    """Название берётся из первой строки мажорного или минорного релиза."""
     version = version.removeprefix("v")
     tag = f"v{version}"
-    if re.fullmatch(r"[0-9]+\.[1-9][0-9]*\.0", version):
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.0", version) and version != "0.0.0":
         opening = notes.partition("\n")[0]
         named = re.match(r"^\*\*([^*]+)\*\* — ", opening)
         if named and (name := named[1].strip()):
