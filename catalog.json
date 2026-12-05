@@ -1,6 +1,9 @@
 {
   "schema": 1,
   "packages": {
-    "console": "c08a8c5d102200537c034f51a25af7c273795f2d8675b6265a3da729c1725f5d"
+    "console": "c08a8c5d102200537c034f51a25af7c273795f2d8675b6265a3da729c1725f5d",
+    "ceramic-titanium": "8a32e85ca697dad17b9116cc5159eebbc7d3c9248fce77e3bcb25c6f02c4097a",
+    "like-nothing-os": "4ca9e50c02944c9039f4df58068e4383cfb2c14bdeb10c2eed462448a2fb4baa",
+    "liquid-glass": "5827b1a5ea517fd915557e0f1910f761974ee3dd23b7e384fde8c18015da6342"
   }
 }
