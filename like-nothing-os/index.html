@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZapretXmel — Like Nothing OS</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-subtheme="obsidian" data-mode="dark">
+
+<div class="app-shell" id="appShell">
+  <!-- Top decorative Japanese Noren strip (visible only in shtorka) -->
+  <div class="noren-strip" aria-hidden="true"></div>
+
+  <!-- Navigation Rail -->
+  <aside class="nav-rail" aria-label="Навигация">
+    <div class="nav-top-row">
+      <div class="brand-block">
+        <svg class="brand-dot-logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="6" cy="5" r="1.3"/><circle cx="12" cy="5" r="1.3"/><circle cx="18" cy="5" r="1.3"/>
+          <circle cx="9" cy="9.5" r="1.3"/><circle cx="15" cy="9.5" r="1.3"/>
+          <circle cx="6" cy="14" r="1.3"/><circle cx="12" cy="14" r="1.3"/><circle cx="18" cy="14" r="1.3"/>
+          <circle cx="9" cy="18.5" r="1.3"/><circle cx="15" cy="18.5" r="1.3"/>
+        </svg>
+        <div class="brand-text">
+          <div class="brand-name">Zapret<span class="xmel">Xmel</span></div>
+          <div class="brand-ver" id="brandVersion">версия 1.0.0</div>
+        </div>
+      </div>
+
+      <!-- Window controls for Flip Tabl top bar -->
+      <div class="nav-win-controls">
+        <div class="busy-pill" id="flipBusyPill" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="flipBusyText">Выполняется…</span>
+        </div>
+        <button type="button" class="win-btn text-pill" data-action="github" title="GitHub">GITHUB</button>
+        <button type="button" class="win-btn" data-action="help" title="Как пользоваться">?</button>
+        <button type="button" class="win-btn" data-action="mini" title="Мини-окно">↙</button>
+        <button type="button" class="win-btn native-hide" data-action="minimize" title="Свернуть">−</button>
+        <button type="button" class="win-btn native-hide" data-action="maximize" title="Развернуть">□</button>
+        <button type="button" class="win-btn close-btn native-hide" data-action="close" title="Закрыть">×</button>
+      </div>
+    </div>
+
+    <div class="busy-pill" id="sideBusyPill" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="sideBusyText">Выполняется…</span>
+    </div>
+
+    <nav class="nav-list" id="navList" aria-label="Разделы программы"></nav>
+
+    <div class="sidebar-footer">
+      <div class="status-line">
+        <span class="status-dot" id="sideBypassDot"></span>
+        <span id="sideBypassText">обход выключен</span>
+      </div>
+      <div class="status-line">
+        <span class="status-dot" id="sideTgDot"></span>
+        <span id="sideTgText">прокси Telegram не установлен</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="shtorka-brand-pill">
+          <span>ZAPRET</span><span class="xmel">XMEL</span><span class="ver" id="shtorkaBrandVer">V1.0.0</span>
+        </div>
+        <div class="page-title-wrap">
+          <h1 class="page-title" id="pageTitle">Обзор</h1>
+          <p class="page-subtitle" id="pageSubtitle">Состояние обхода блокировок и быстрые действия</p>
+        </div>
+      </div>
+
+      <div class="window-controls">
+        <div class="busy-pill" id="topBusyPill" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="topBusyText">Выполняется…</span>
+        </div>
+        <button type="button" class="win-btn text-pill" data-action="github" title="Репозиторий GitHub">GITHUB</button>
+        <button type="button" class="win-btn" data-action="help" title="Как пользоваться">?</button>
+        <button type="button" class="win-btn" data-action="mini" title="Мини-окно">↙</button>
+        <button type="button" class="win-btn native-hide" data-action="minimize" title="Свернуть">−</button>
+        <button type="button" class="win-btn native-hide" data-action="maximize" title="Развернуть">□</button>
+        <button type="button" class="win-btn close-btn native-hide" data-action="close" title="Закрыть">×</button>
+      </div>
+    </header>
+
+    <!-- Global Banners -->
+    <div class="banner-stack" id="bannerStack">
+      <div class="banner info" id="updateBanner" role="status">
+        <span class="banner-text" id="updateBannerText">Доступна новая версия программы или ядра.</span>
+        <div class="row">
+          <button type="button" class="btn btn-sm btn-primary" id="btnBannerGoUpdates">Перейти к обновлениям</button>
+          <button type="button" class="win-btn" id="btnBannerDismissUpdate" title="Скрыть до следующей проверки" aria-label="Скрыть уведомление об обновлении">✕</button>
+        </div>
+      </div>
+
+      <div class="banner err" id="externalInstallBanner" role="alert">
+        <span class="banner-text" id="externalInstallText">Обнаружена сторонняя установка zapret. Переключатель обхода заблокирован во избежание конфликта служб.</span>
+        <button type="button" class="btn btn-sm" id="btnExtGoDiag">Открыть диагностику</button>
+      </div>
+
+      <div class="banner warn" id="sessionBanner" role="status">
+        <span class="banner-text" id="sessionBannerText">Локальный сеанс UI API недоступен — интерфейс работает в интерактивном демо-режиме.</span>
+        <button type="button" class="win-btn" id="btnBannerDismissSession" title="Скрыть" aria-label="Скрыть">✕</button>
+      </div>
+    </div>
+
+    <main class="view-scroll" id="viewScroll">
+
+      <!-- ==================== 1. ОБЗОР ==================== -->
+      <section class="view-section active" id="view-dashboard">
+        <div class="dash-grid">
+          <!-- Hero Cards -->
+          <div class="dash-heroes">
+            <button type="button" class="hero-card" id="heroBypass">
+              <span class="hero-crosshair" aria-hidden="true">+</span>
+              <div class="hero-top-flex">
+                <div class="hero-icon-well" aria-hidden="true">
+                  <svg width="36" height="36" viewBox="0 0 36 36" fill="currentColor">
+                    <circle cx="18" cy="6" r="1.4"/><circle cx="18" cy="10" r="1.4"/><circle cx="18" cy="14" r="1.4"/><circle cx="18" cy="18" r="1.4"/>
+                    <circle cx="12.5" cy="9.5" r="1.4"/><circle cx="9.2" cy="12.8" r="1.4"/><circle cx="7.8" cy="17.2" r="1.4"/>
+                    <circle cx="8.6" cy="21.8" r="1.4"/><circle cx="11.2" cy="25.6" r="1.4"/><circle cx="15.2" cy="27.8" r="1.4"/>
+                    <circle cx="20.8" cy="27.8" r="1.4"/><circle cx="24.8" cy="25.6" r="1.4"/><circle cx="27.4" cy="21.8" r="1.4"/>
+                    <circle cx="28.2" cy="17.2" r="1.4"/><circle cx="26.8" cy="12.8" r="1.4"/><circle cx="23.5" cy="9.5" r="1.4"/>
+                  </svg>
+                </div>
+                <div class="hero-shutter-toggle" aria-hidden="true">
+                  <span class="hero-shutter-knob" id="shutterBypassLabel">ВЫКЛ</span>
+                </div>
+              </div>
+              <div class="hero-body">
+                <span class="hero-status-tag">
+                  <span class="status-dot" id="heroBypassDot"></span>
+                  <span id="heroBypassState">ВЫКЛЮЧЕН</span>
+                </span>
+                <span class="hero-title">Обход блокировок</span>
+                <span class="hero-sub" id="heroBypassSub">выбрана «general (ALT)»</span>
+              </div>
+            </button>
+
+            <button type="button" class="hero-card" id="heroTelegram">
+              <span class="hero-crosshair" aria-hidden="true">+</span>
+              <div class="hero-top-flex">
+                <div class="hero-icon-well" aria-hidden="true">
+                  <svg width="36" height="36" viewBox="0 0 36 36" fill="currentColor">
+                    <circle cx="28" cy="8" r="1.4"/><circle cx="24.5" cy="10" r="1.4"/><circle cx="21" cy="12" r="1.4"/>
+                    <circle cx="17.5" cy="14" r="1.4"/><circle cx="14" cy="16" r="1.4"/><circle cx="10.5" cy="18" r="1.4"/>
+                    <circle cx="7.5" cy="19.5" r="1.4"/><circle cx="26.5" cy="12" r="1.4"/><circle cx="25" cy="16" r="1.4"/>
+                    <circle cx="23.5" cy="20" r="1.4"/><circle cx="22" cy="24" r="1.4"/><circle cx="20.5" cy="28" r="1.4"/>
+                    <circle cx="13" cy="21" r="1.4"/><circle cx="16.5" cy="23.5" r="1.4"/><circle cx="19.5" cy="25.8" r="1.4"/>
+                    <circle cx="16" cy="18.5" r="1.4"/><circle cx="19.5" cy="16" r="1.4"/><circle cx="23" cy="13.5" r="1.4"/>
+                  </svg>
+                </div>
+                <div class="hero-shutter-toggle" aria-hidden="true">
+                  <span class="hero-shutter-knob" id="shutterTgLabel">НЕТ</span>
+                </div>
+              </div>
+              <div class="hero-body">
+                <span class="hero-status-tag">
+                  <span class="status-dot" id="heroTgDot"></span>
+                  <span id="heroTgState">НЕ УСТАНОВЛЕН</span>
+                </span>
+                <span class="hero-title">Telegram</span>
+                <span class="hero-sub" id="heroTgSub">нажмите, чтобы установить</span>
+              </div>
+            </button>
+          </div>
+
+          <!-- Status Card -->
+          <div class="card dash-status-card">
+            <div class="card-label">
+              <span id="statusCardTitle">СОСТОЯНИЕ</span>
+              <span class="hanko-stamp">ZX</span>
+            </div>
+
+            <div class="row mb-12 non-flap-chips">
+              <span class="chip" id="chipService">служба: не установлена</span>
+              <span class="chip" id="chipWinws">winws: 0</span>
+            </div>
+
+            <div class="shtorka-status-boxes">
+              <div class="shtorka-box-row">
+                <span>служба</span>
+                <span class="val" id="shtorkaServiceVal">не установлена</span>
+              </div>
+              <div class="shtorka-box-row">
+                <span>winws</span>
+                <span class="val" id="shtorkaWinwsVal">0</span>
+              </div>
+            </div>
+
+            <div class="flap-counters">
+              <div class="flap-tile">
+                <span class="flap-tile-label">Версия ядра</span>
+                <span class="flap-digit" id="flapCoreVer">1.10.3</span>
+              </div>
+              <div class="flap-tile">
+                <span class="flap-tile-label">Стратегий доступно</span>
+                <span class="flap-digit" id="flapStratCount">22</span>
+              </div>
+              <div class="flap-tile">
+                <span class="flap-tile-label">Процессы winws</span>
+                <span class="flap-digit" id="flapWinwsCount">0</span>
+              </div>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row flap-dup-row">
+                <span class="kv-key">Версия ядра</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="kvCoreVer">1.10.3</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Режим запуска</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val" id="kvRunMode">служба Windows</span>
+              </div>
+              <div class="kv-row flap-dup-row">
+                <span class="kv-key">Стратегий доступно</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="kvStratCount">22</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Прокси для Telegram</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val muted" id="kvTgStatus">не установлен</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Сеть</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val ok" id="kvNetwork">есть подключение</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Активные профили</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val muted" id="kvActiveProfiles">нет</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">VPN</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val muted" id="kvVpnStatus">не обнаружен</span>
+              </div>
+            </div>
+
+            <!-- VPN Pause Controls -->
+            <div class="vpn-box">
+              <div class="switch-row switch-row-compact">
+                <div class="switch-info">
+                  <div class="switch-title">Выключать обход, пока работает VPN</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" class="switch-input" id="chkPauseForVpn">
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </label>
+              </div>
+              <div>
+                <label class="field-label" for="vpnTargetSelect">Цель отслеживания VPN</label>
+                <select class="select" id="vpnTargetSelect">
+                  <option value="auto">Любой VPN — найти автоматически</option>
+                  <option value="adapter:WireGuard Tunnel">Адаптер «WireGuard Tunnel»</option>
+                  <option value="adapter:TAP-Windows Adapter V9">Адаптер «TAP-Windows Adapter V9»</option>
+                  <option value="__choose_exe__">Выбрать программу (.exe)…</option>
+                </select>
+                <div class="muted mt-8" id="vpnTargetCurrentLabel">Текущая цель: Любой VPN — найти автоматически</div>
+              </div>
+            </div>
+
+            <div class="card-bottom-status">
+              <span class="status-line"><span class="status-dot" id="cardBypassDot"></span><span id="cardBypassText">обход выключен</span></span>
+              <span class="status-line"><span class="status-dot" id="cardTgDot"></span><span id="cardTgText">прокси Telegram не установлен</span></span>
+            </div>
+          </div>
+
+          <!-- Quick Actions Card -->
+          <div class="card dash-actions-card">
+            <div class="card-label">
+              <span>БЫСТРЫЕ ДЕЙСТВИЯ</span>
+            </div>
+
+            <label class="field-label" for="dashStrategySelect">Стратегия обхода</label>
+            <select class="select" id="dashStrategySelect"></select>
+            <div class="strategy-hint" id="dashStrategyHint">«general (ALT)» выбрана, но не включена.</div>
+
+            <div class="action-stack">
+              <button type="button" class="btn btn-primary btn-full" id="btnDashApply">Применить и включить</button>
+              <button type="button" class="btn btn-spread" id="btnDashCheck">
+                <span>Проверить, работает ли сейчас</span>
+                <span class="mono">✓</span>
+              </button>
+              <div class="check-result-note" id="dashCheckNote">Проверки ещё не было</div>
+              <div class="row hidden" id="dashRepairRow">
+                <button type="button" class="btn btn-primary btn-sm" id="btnDashStartRepair">Починить автоматически</button>
+                <button type="button" class="btn btn-sm hidden" id="btnDashCancelRepair">Остановить починку</button>
+              </div>
+              <div class="action-pair">
+                <button type="button" class="btn btn-spread" id="btnDashAutopick">
+                  <span>Подобрать стратегию автоматически</span>
+                  <span>✦</span>
+                </button>
+                <button type="button" class="btn btn-spread" id="btnDashUpdates">
+                  <span>Проверить обновления</span>
+                  <span>↻</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 2. СТРАТЕГИИ ==================== -->
+      <section class="view-section" id="view-strategies">
+        <div class="split-2">
+          <div class="card">
+            <div class="card-label">
+              <span>ДОСТУПНЫЕ СТРАТЕГИИ</span>
+              <span class="mono" id="stratTotalLabel">22 шт.</span>
+            </div>
+            <div class="input-clear-wrap mb-12">
+              <input type="text" class="input" id="stratSearchInput" placeholder="Поиск стратегии…">
+              <button type="button" class="input-clear-btn" id="btnStratSearchClear" aria-label="Очистить поиск">×</button>
+            </div>
+            <div class="listbox" id="strategyListbox" role="listbox" aria-label="Список стратегий"></div>
+            <div class="row mt-12">
+              <button type="button" class="btn btn-sm flex-1" id="btnAddStrategy">Добавить свою…</button>
+              <button type="button" class="btn btn-sm flex-1" id="btnCloneStrategy">Копия для правки</button>
+              <button type="button" class="btn btn-sm" id="btnCheckStrategies">Проверить запуск</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-label">
+              <span>ЧТО ДЕЛАЕТ СТРАТЕГИЯ</span>
+              <span class="chip" id="stratRunHealthChip">не проверялась</span>
+            </div>
+            <h2 class="strat-detail-title" id="stratDetailName">general (ALT)</h2>
+            <div class="kv-list mb-12">
+              <div class="kv-row">
+                <span class="kv-key">Секций обхода</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="stratDetailSections">9</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key" id="stratDetailArgsLabel">Аргументов winws</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="stratDetailArgs">101</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Историческая стабильность</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="stratDetailStability">нет замеров</span>
+              </div>
+            </div>
+            <div class="row mb-12" id="stratServiceScores"></div>
+            <div class="code-well" id="stratDetailRules"></div>
+            <div class="row mt-16">
+              <button type="button" class="btn btn-primary" id="btnStratApply">Применить и включить</button>
+              <button type="button" class="btn" id="btnStratSelectOnly">Только выбрать</button>
+              <button type="button" class="btn" id="btnStratFav">В избранное</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 3. ПОДБОР СТРАТЕГИИ ==================== -->
+      <section class="view-section" id="view-autopick">
+        <div class="card mb-12">
+          <div class="row-between mb-12">
+            <div class="pill-group flex-1 mb-0" id="autopickTargets"></div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="btnAutopickCustom" title="Добавить свои цели">+ Свои цели</button>
+              <button type="button" class="win-btn" id="btnAutopickHelp" title="Как устроен подбор" aria-label="Как устроен подбор">?</button>
+            </div>
+          </div>
+
+          <div class="row mb-12">
+            <button type="button" class="btn btn-primary" id="btnAutopickStart">Запустить подбор</button>
+            <button type="button" class="btn hidden" id="btnAutopickResume">Продолжить прерванный</button>
+            <button type="button" class="btn" id="btnAutopickApplyBest" disabled>Применить лучшую</button>
+            <button type="button" class="btn" id="btnAutopickMerge" disabled>Собрать из лучших частей</button>
+          </div>
+
+          <label class="zx-check mb-12">
+            <input type="checkbox" id="chkAutopickStopEarly">
+            <span>Остановиться на первой, где работает всё, и включить её</span>
+          </label>
+
+          <div class="mono muted text-xs" id="autopickSummary">Выбрано сервисов: 4, проверок на стратегию: 8.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-label">
+            <span>РЕЗУЛЬТАТЫ</span>
+            <span class="mono" id="autopickStatus">Подбор ещё не запускался</span>
+          </div>
+          <div class="row-between muted mono text-xs hidden" id="autopickTimeRow">
+            <span id="autopickStepLabel">Подготовка…</span>
+            <span id="autopickTimeLabel">Прошло 0 с · осталось около —</span>
+          </div>
+          <div class="progress-bar hidden" id="autopickProgressWrap">
+            <div class="progress-fill" id="autopickProgress"></div>
+          </div>
+
+          <div class="verdict-box" id="autopickVerdictBox">
+            <span id="autopickVerdictText"></span>
+            <button type="button" class="btn btn-sm" id="btnAutopickAddMissing">Добавить в мой список</button>
+          </div>
+
+          <p class="warn-note mb-12">
+            Подбор действует неопределённое время: лучшая стратегия может отвалиться уже через час использования. Перестало работать — запустите подбор снова.
+          </p>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Стратегия</th>
+                  <th>Сервисы</th>
+                  <th>Пройдено</th>
+                  <th>Не прошло</th>
+                  <th>Блокировка</th>
+                  <th>Время</th>
+                </tr>
+              </thead>
+              <tbody id="autopickTableBody">
+                <tr><td colspan="6" class="muted table-empty-cell">Нажмите «Запустить подбор», чтобы измерить базу и проверить стратегии.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 4. СПИСКИ ==================== -->
+      <section class="view-section" id="view-lists">
+        <div class="card">
+          <div class="row-between mb-12">
+            <div class="seg-tabs" id="listFileTabs">
+              <button type="button" class="seg-tab active" data-list="list-general-user.txt">Свои домены</button>
+              <button type="button" class="seg-tab" data-list="list-exclude-user.txt">Исключения</button>
+              <button type="button" class="seg-tab" data-list="ipset-exclude-user.txt">Исключения IP</button>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="btnListCatalog">Каталог сообщества…</button>
+              <div class="dropdown" id="listFileDropdown">
+                <button type="button" class="btn btn-sm" id="btnListFileMenu" aria-haspopup="true" aria-expanded="false">Файл ▾</button>
+                <div class="dropdown-menu" role="menu">
+                  <button type="button" class="dropdown-item" role="menuitem" id="menuListImport">Добавить из файла…</button>
+                  <button type="button" class="dropdown-item" role="menuitem" id="menuListExport">Сохранить в файл…</button>
+                  <button type="button" class="dropdown-item" role="menuitem" id="menuListImportFolder">Импорт из другой папки zapret…</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row-between mb-12">
+            <div class="row flex-1 minw-0">
+              <input type="text" class="input flex-1 minw-160" id="listAddInput" placeholder="По одной записи на строку — Enter">
+              <button type="button" class="btn" id="btnListAdd">Добавить</button>
+            </div>
+            <div class="seg-tabs" id="listModeTabs">
+              <button type="button" class="seg-tab active" data-lmode="tags">Теги</button>
+              <button type="button" class="seg-tab" data-lmode="text">Текст</button>
+            </div>
+          </div>
+
+          <div class="tags-box" id="listTagsBox"></div>
+          <textarea class="textarea textarea-tall hidden" id="listTextarea" placeholder="По одной записи на строку"></textarea>
+
+          <div class="row-between mt-16">
+            <div class="row">
+              <span class="mono muted" id="listCountLabel">Записей: 0</span>
+              <span class="chip err hidden" id="listInvalidChip">Невалидных: 0</span>
+            </div>
+            <div class="row">
+              <button type="button" class="btn" id="btnListReset">Отменить правки</button>
+              <button type="button" class="btn btn-primary" id="btnListSave">Сохранить</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 5. ПРОФИЛИ ==================== -->
+      <section class="view-section" id="view-profiles">
+        <div class="split-2">
+          <div class="card">
+            <div class="card-label">
+              <span>ЗАПИСАТЬ ПРОГРАММУ</span>
+              <button type="button" class="win-btn" id="btnProfilesHow" title="Как работают профили" aria-label="Как работают профили">?</button>
+            </div>
+            <p class="muted mb-12">Выберите программу и попользуйтесь ей пару минут, пока идёт запись. Программа соберёт фильтр по её портам и адресам.</p>
+
+            <label class="field-label" for="profileProcessSelect">Запущенное приложение</label>
+            <div class="row mb-12">
+              <select class="select flex-1 minw-0" id="profileProcessSelect"></select>
+              <button type="button" class="btn btn-sm" id="btnRefreshRecordApps" title="Обновить список приложений">↻</button>
+            </div>
+
+            <div class="split-2-eq mb-12">
+              <div>
+                <label class="field-label" for="profileNewName">Название нового профиля</label>
+                <input type="text" class="input" id="profileNewName" placeholder="например, Discord Voice">
+              </div>
+              <div>
+                <label class="field-label" for="profileThreshold">Мин. обращений (1–20)</label>
+                <input type="number" class="input" id="profileThreshold" value="2" min="1" max="20">
+              </div>
+            </div>
+
+            <div class="row">
+              <button type="button" class="btn btn-primary flex-1" id="btnProfileRecord">Начать запись</button>
+              <button type="button" class="btn hidden" id="btnProfileCancelRecord">Отменить запись</button>
+            </div>
+            <div class="mono muted mt-12" id="profileRecordStatus">Готово к записи трафика. Пойманных точек: 0.</div>
+          </div>
+
+          <div class="card">
+            <div class="card-label">
+              <span>МОИ ПРОФИЛИ</span>
+              <button type="button" class="btn btn-sm" id="btnProfileManual">Новый профиль</button>
+            </div>
+            <div id="profilesList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 6. TELEGRAM ==================== -->
+      <section class="view-section" id="view-telegram">
+        <div class="row-between mb-12">
+          <div class="seg-tabs" id="tgSubTabs">
+            <button type="button" class="seg-tab active" data-tpanel="proxy">Прокси</button>
+            <button type="button" class="seg-tab" data-tpanel="config">Настройки</button>
+          </div>
+          <span class="chip" id="tgBadgeState">прокси: не установлен</span>
+        </div>
+
+        <div id="tgPanel-proxy" class="split-2-eq">
+          <div class="card">
+            <div class="card-label"><span>ПРОКСИ</span></div>
+            <div class="kv-list mb-12">
+              <div class="kv-row">
+                <span class="kv-key">Состояние</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val" id="tgDetailState">не установлен</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Адрес</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="tgDetailAddr">127.0.0.1:1443</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Ключ</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="tgDetailSecret">скрыт API</span>
+              </div>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-primary" id="btnTgPrimary">Установить</button>
+              <button type="button" class="btn" id="btnTgReinstall" disabled>Переустановить</button>
+            </div>
+            <div class="mt-12">
+              <button type="button" class="btn btn-sm btn-full" id="btnTgNoTlsQuick">Включить «Без TLS» и перезапустить</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-label"><span>ПОДКЛЮЧЕНИЕ</span></div>
+            <p class="muted mb-12">Нажмите «Открыть в Telegram» — приложение само пропишет прокси в настройках. Реальный секрет скрыт от интерфейса в целях безопасности.</p>
+            <div class="action-stack">
+              <button type="button" class="btn btn-primary btn-full" id="btnTgOpenLink" disabled>Открыть в Telegram</button>
+              <button type="button" class="btn btn-full" id="btnTgCopyLink" disabled>Скопировать ссылку</button>
+              <button type="button" class="btn btn-full" id="btnTgNewKey" disabled>Новый ключ</button>
+            </div>
+            <p class="muted mt-12">Вручную: Настройки → Продвинутые настройки → Тип соединения → Использовать прокси → MTProto.</p>
+          </div>
+        </div>
+
+        <div id="tgPanel-config" class="card hidden">
+          <div class="card-label"><span>ПАРАМЕТРЫ TG-WS-PROXY</span></div>
+          <div class="grid-4 mb-12">
+            <div>
+              <label class="field-label" for="tgPort">Порт</label>
+              <input type="number" class="input" id="tgPort" value="1443" min="1024" max="65535">
+            </div>
+            <div>
+              <label class="field-label" for="tgBufKb">Буфер, КБ</label>
+              <input type="number" class="input" id="tgBufKb" value="256" min="4" max="4096">
+            </div>
+            <div>
+              <label class="field-label" for="tgPoolSize">Пул соединений</label>
+              <input type="number" class="input" id="tgPoolSize" value="4" min="0" max="64">
+            </div>
+            <div>
+              <label class="field-label" for="tgLogMaxMb">Размер журнала, МБ</label>
+              <input type="number" class="input" id="tgLogMaxMb" value="5" min="1" max="100">
+            </div>
+          </div>
+
+          <div class="mb-12">
+            <label class="field-label" for="tgDcIp">Правила dc_ip (по одному правилу на строку)</label>
+            <textarea class="textarea textarea-sm" id="tgDcIp" placeholder="2:149.154.167.220"></textarea>
+          </div>
+
+          <div class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">Запасной путь через Cloudflare</div>
+              <div class="switch-desc">Если серверы Telegram напрямую недоступны, трафик идёт через Cloudflare</div>
+            </div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="tgCfFallback" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">Медиа через HTTP/2</div>
+              <div class="switch-desc">Фото и видео идут через одно соединение</div>
+            </div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="tgHttp2" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">Без TLS — к Cloudflare по порту 80</div>
+              <div class="switch-desc">Помогает, если провайдер режет защищённые соединения к Cloudflare</div>
+            </div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="tgNoTls"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+
+          <div class="switch-row switch-row-col">
+            <div class="row-between">
+              <div class="switch-title">Свой домен Cloudflare</div>
+              <label class="switch"><input type="checkbox" class="switch-input" id="tgCfUserDomainOn"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+            </div>
+            <input type="text" class="input" id="tgCfUserDomain" placeholder="example.com" disabled>
+          </div>
+
+          <div class="switch-row switch-row-col">
+            <div class="row-between">
+              <div class="switch-title">Cloudflare Worker</div>
+              <label class="switch"><input type="checkbox" class="switch-input" id="tgCfWorkerOn"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+            </div>
+            <input type="text" class="input" id="tgCfWorkerDomain" placeholder="домены через запятую" disabled>
+          </div>
+
+          <div class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">Подробный журнал</div>
+              <div class="switch-desc">Записывать отладочные события прокси в журнал</div>
+            </div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="tgVerbose"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+
+          <div class="row mt-16">
+            <button type="button" class="btn btn-primary" id="btnTgSaveCfg">Сохранить</button>
+            <button type="button" class="btn" id="btnTgResetCfg">Как по умолчанию</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 7. ДИАГНОСТИКА ==================== -->
+      <section class="view-section" id="view-diagnostics">
+        <div class="row mb-12">
+          <button type="button" class="btn btn-primary" id="btnDiagRun">Проверить систему</button>
+          <button type="button" class="btn" id="btnDiagAi">ИИ диагностика</button>
+          <span class="muted mono" id="diagTopStatus">Готово к проверке</span>
+        </div>
+
+        <div class="split-2">
+          <div class="card">
+            <div class="card-label"><span>РЕЗУЛЬТАТЫ ПРОВЕРКИ</span></div>
+            <div id="diagProblems">
+              <p class="muted">Проверка занимает пару секунд: приложение опрашивает службы Windows, смотрит системные настройки и состояние сборки zapret.</p>
+            </div>
+            <details class="accordion hidden mt-12" id="diagPassedDetails">
+              <summary id="diagPassedSummary">Всё в порядке · 0</summary>
+              <div class="acc-body" id="diagPassedList"></div>
+            </details>
+          </div>
+
+          <div class="card">
+            <div class="card-label"><span>СЕТЬ</span></div>
+            <p class="muted mb-12">Каждое действие отвечает на свой вопрос. Запускается по одному — результат появится здесь же.</p>
+            <input type="text" class="input mb-12" id="diagHostInput" placeholder="Свой сайт, например example.org (необязательно)">
+            <div class="action-stack mb-12">
+              <button type="button" class="btn btn-full" data-net-tool="flush-dns">Сбросить кэш DNS</button>
+              <button type="button" class="btn btn-full" data-net-tool="dns">Проверить подмену DNS</button>
+              <button type="button" class="btn btn-full" data-net-tool="connection">Где рвётся соединение</button>
+              <button type="button" class="btn btn-full" data-net-tool="trace">Трассировка</button>
+              <button type="button" class="btn btn-full" data-net-tool="mtu">Проверить размер пакета</button>
+              <button type="button" class="btn btn-full" id="btnClearDiscordCache">Очистить кеш Discord</button>
+            </div>
+            <div class="code-well code-well-sm" id="diagNetOutput">Здесь появится результат</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 8. ОБНОВЛЕНИЯ ==================== -->
+      <section class="view-section" id="view-updates">
+        <div class="card mb-12">
+          <div class="card-label"><span>САМА ПРОГРАММА</span></div>
+          <div class="row-between">
+            <div class="minw-0">
+              <span class="kv-key">Текущая / доступная версия: </span>
+              <span class="mono" id="updAppVerLabel">1.0.0</span>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="btnUpdWhatsNew">Что нового</button>
+              <button type="button" class="btn btn-sm" id="btnUpdCheckApp">Проверить</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnUpdRestart" disabled>Обновить и перезапустить</button>
+            </div>
+          </div>
+          <div class="row mt-12">
+            <label class="zx-check">
+              <input type="checkbox" id="chkIgnoreAppUpd">
+              <span>Не напоминать об обновлениях программы</span>
+            </label>
+            <label class="zx-check">
+              <input type="checkbox" id="chkTestingBuilds">
+              <span>Получать тестовые сборки</span>
+            </label>
+            <label class="zx-check">
+              <input type="checkbox" id="chkAutoUpdate">
+              <span>Обновлять автоматически</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="split-2">
+          <div class="card">
+            <div class="card-label"><span>ЯДРО И ПРОКСИ</span></div>
+            <div class="seg-tabs mb-12" id="updCoreTabs">
+              <button type="button" class="seg-tab active" data-utab="core">Ядро zapret</button>
+              <button type="button" class="seg-tab" data-utab="proxy">Прокси Telegram</button>
+            </div>
+            <div class="kv-list mb-12">
+              <div class="kv-row">
+                <span class="kv-key">Установлена версия</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="updInstalledVer">1.10.3</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Доступна версия</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="updAvailVer">—</span>
+              </div>
+            </div>
+            <label class="zx-check mb-12">
+              <input type="checkbox" id="chkIgnoreSourceUpd">
+              <span id="chkIgnoreSourceLabel">Не напоминать об обновлениях ядра</span>
+            </label>
+            <div class="row mb-12">
+              <button type="button" class="btn" id="btnUpdCheckCore">Проверить обновления</button>
+              <button type="button" class="btn btn-primary" id="btnUpdInstallCore" disabled>Установить</button>
+            </div>
+            <div class="code-well code-well-sm mb-12" id="updReleaseNotes">Здесь появится описание релиза</div>
+            <label class="field-label" for="updBackupSelect">Откат ядра к резервной копии</label>
+            <div class="row">
+              <select class="select flex-1 minw-160" id="updBackupSelect">
+                <option value="1.10.2">Бэкап ядра 1.10.2 (10.10.2026)</option>
+                <option value="1.9.8">Бэкап ядра 1.9.8 (24.09.2026)</option>
+              </select>
+              <button type="button" class="btn" id="btnUpdRollback">Откатиться</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-label"><span>СПИСКИ И HOSTS</span></div>
+            <div class="kv-list mb-12">
+              <div class="kv-row">
+                <span class="kv-key">Режим IP-набора</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val" id="updIpsetMode">выключен</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Скачанный список</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val mono" id="updIpsetCount">33048 адресов, обновлён 14.10.2026</span>
+              </div>
+            </div>
+            <div class="row mb-12">
+              <button type="button" class="btn flex-1" id="btnUpdIpset">Обновить список IP-адресов</button>
+              <button type="button" class="btn" id="btnUpdShowFile">Показать файл</button>
+            </div>
+            <p class="muted mb-12">Список собирает Flowseal. Он нужен режиму «По списку» из настроек.</p>
+
+            <div class="kv-row mb-12">
+              <span class="kv-key">Секция в hosts</span>
+              <span class="kv-leader"></span>
+              <span class="kv-val" id="updHostsState">не записана</span>
+            </div>
+            <div class="action-stack">
+              <button type="button" class="btn btn-full" id="btnHostsWrite">Записать hosts от Flowseal</button>
+              <button type="button" class="btn btn-full" id="btnHostsClear">Убрать нашу секцию из hosts</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 9. НАСТРОЙКИ (ВСЕ 6 ВКЛАДОК) ==================== -->
+      <section class="view-section" id="view-settings">
+        <div class="row-between mb-12">
+          <div class="seg-tabs" id="settingsSubTabs">
+            <button type="button" class="seg-tab active" data-spanel="launch">Запуск</button>
+            <button type="button" class="seg-tab" data-spanel="look">Внешний вид</button>
+            <button type="button" class="seg-tab" data-spanel="checks">Проверки</button>
+            <button type="button" class="seg-tab" data-spanel="bundle">Сборка zapret</button>
+            <button type="button" class="seg-tab" data-spanel="files">Файлы</button>
+            <button type="button" class="seg-tab" data-spanel="uninstall">Удаление</button>
+          </div>
+          <span class="chip mono" id="activeThemeBadge">Матовый обсидиан · Тёмная</span>
+        </div>
+
+        <!-- 9.1 Запуск -->
+        <div id="settingsPanel-launch" class="card">
+          <div class="card-label"><span>ЗАПУСК</span></div>
+          <div class="mb-12">
+            <label class="field-label" for="runModeSelect">Режим запуска</label>
+            <select class="select" id="runModeSelect">
+              <option value="service">Служба Windows</option>
+              <option value="process">Обычный процесс</option>
+            </select>
+            <p class="muted mt-8" id="runModeHint">Служба Windows запускается автоматически до входа в систему и работает в фоне.</p>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">Запускать приложение вместе с Windows</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkAutostart"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">Включать обход при запуске приложения</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkAutoBypass" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">Включать прокси для Telegram при запуске</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkAutoTg"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">Запускать свёрнутым в трей</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkStartMinimized"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">Сворачивать в трей вместо закрытия</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkMinTray" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+        </div>
+
+        <!-- 9.2 Внешний вид -->
+        <div id="settingsPanel-look" class="card hidden">
+          <div class="card-label">
+            <span>ВНЕШНИЙ ВИД · LIKE NOTHING OS</span>
+            <button type="button" class="btn btn-sm" id="btnOpenShellsCatalog">Оболочки сообщества</button>
+          </div>
+
+          <div class="split-2-eq mb-12">
+            <div>
+              <label class="field-label" for="themeModeSelect">Тема</label>
+              <select class="select" id="themeModeSelect">
+                <option value="dark">Тёмное</option>
+                <option value="light">Светлое</option>
+                <option value="system">Как в Windows</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="trayStyleSelect">Значок в трее</label>
+              <select class="select" id="trayStyleSelect">
+                <option value="modern">Современный</option>
+                <option value="classic">Классика</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="uiScaleSelect">Масштаб интерфейса</label>
+              <select class="select" id="uiScaleSelect">
+                <option value="0">Как в Windows</option>
+                <option value="0.8">80% — для ноутбуков</option>
+                <option value="0.9">90%</option>
+                <option value="1" selected>100%</option>
+                <option value="1.1">110%</option>
+                <option value="1.25">125%</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="cardStyleSelect">Стиль карточек</label>
+              <select class="select" id="cardStyleSelect">
+                <option value="raised">Приподнятые</option>
+                <option value="flat">Плоские</option>
+                <option value="outline">С контуром</option>
+                <option value="gradient">С градиентом</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="mb-12">
+            <label class="field-label" for="fontPresetSelect">Шрифт штатного интерфейса</label>
+            <div class="row">
+              <select class="select flex-1 minw-140" id="fontPresetSelect">
+                <option value="">Системный (Segoe UI)</option>
+                <option value="Bahnschrift">Bahnschrift</option>
+                <option value="Calibri">Calibri</option>
+                <option value="Consolas">Consolas</option>
+                <option value="custom">Свой установленный шрифт…</option>
+              </select>
+              <input type="text" class="input flex-14 minw-160" id="customFontInput" placeholder="Название установленного шрифта, например Calibri">
+              <button type="button" class="btn" id="btnApplyFont">Применить</button>
+            </div>
+          </div>
+
+          <div class="mt-16">
+            <div class="switch-title">Подтема оболочки Like Nothing OS</div>
+            <div class="switch-desc">У каждой подтемы свой материал, навигация, формы контролов и характер</div>
+            <div class="subtheme-grid" id="subthemeGrid">
+              <button type="button" class="subtheme-card active" data-subtheme-val="obsidian">
+                <div class="subtheme-preview pv-obsidian">
+                  <div class="pv-bar"><span class="pv-pill pv-obs-pill1"></span><span class="pv-dot pv-obs-dot"></span></div>
+                  <div class="pv-bar"><span class="pv-pill pv-obs-pill2"></span></div>
+                </div>
+                <div class="subtheme-name"><span>Матовый обсидиан</span><span class="chip">По умолчанию</span></div>
+                <div class="subtheme-desc">Матовый карбон и алебастр, точечная матрица, капсульные кнопки.</div>
+              </button>
+
+              <button type="button" class="subtheme-card" data-subtheme-val="fliptabl">
+                <div class="subtheme-preview pv-fliptabl">
+                  <div class="pv-bar"><span class="pv-pill pv-flip-pill1"></span><span class="pv-pill pv-flip-pill2"></span></div>
+                  <div class="pv-bar"><span class="pv-pill pv-flip-pill3"></span><span class="pv-pill pv-flip-pill4"></span></div>
+                </div>
+                <div class="subtheme-name"><span>Flip tabl</span></div>
+                <div class="subtheme-desc">Перекидное табло: верхняя панель вкладок, механические счётчики.</div>
+              </button>
+
+              <button type="button" class="subtheme-card" data-subtheme-val="shtorka">
+                <div class="subtheme-preview pv-shtorka">
+                  <div class="pv-bar"><span class="pv-pill pv-sh-pill1"></span><span class="pv-sh-stamp">ZX</span></div>
+                  <div class="pv-bar"><span class="pv-pill pv-sh-pill2"></span></div>
+                </div>
+                <div class="subtheme-name"><span>Японская шторка</span></div>
+                <div class="subtheme-desc">Бумага васи и тушь, нижний док, тумблеры-шторки, печать ZX.</div>
+              </button>
+
+              <button type="button" class="subtheme-card" data-subtheme-val="eink">
+                <div class="subtheme-preview pv-eink">
+                  <div class="pv-bar"><span class="pv-pill pv-eink-pill1"></span><span class="pv-eink-cross">+</span></div>
+                  <div class="pv-bar"><span class="pv-pill pv-eink-pill2"></span></div>
+                </div>
+                <div class="subtheme-name"><span>Чертёжный e-link</span></div>
+                <div class="subtheme-desc">Техническая бумага E-Ink, плоские 1px контуры, кобальтовый акцент.</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="mt-16">
+            <div class="switch-row">
+              <div class="switch-info"><div class="switch-title">Анимации в интерфейсе</div></div>
+              <label class="switch"><input type="checkbox" class="switch-input" id="chkAnimations" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+            </div>
+            <div class="switch-row">
+              <div class="switch-info"><div class="switch-title">Плавная смена разделов и окон</div></div>
+              <label class="switch"><input type="checkbox" class="switch-input" id="chkSmoothPages" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+            </div>
+            <div class="switch-row">
+              <div class="switch-info"><div class="switch-title">Уведомления поверх окна</div></div>
+              <label class="switch"><input type="checkbox" class="switch-input" id="chkFloatingToasts" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 9.3 Проверки -->
+        <div id="settingsPanel-checks" class="card hidden">
+          <div class="card-label"><span>ПРОВЕРКИ И СТОРОЖ</span></div>
+          <div class="switch-row switch-row-top">
+            <div class="switch-info">
+              <div class="switch-title">Следить, работает ли обход</div>
+              <div class="switch-desc">Фоновый сторож периодически проверяет доступность контрольных сервисов</div>
+            </div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkWatchEnabled"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">Переключать на следующую избранную стратегию</div>
+              <div class="switch-desc">При сбое обхода сторож автоматически попробует следующую ★ стратегию</div>
+            </div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkWatchAutoswitch"><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="split-2-eq mt-12">
+            <div>
+              <label class="field-label" for="watchIntervalInput">Интервал проверки, мин (1–240)</label>
+              <input type="number" class="input" id="watchIntervalInput" value="15" min="1" max="240">
+            </div>
+            <div>
+              <label class="field-label" for="probeTimeoutInput">Таймаут проверки, сек (2–30)</label>
+              <input type="number" class="input" id="probeTimeoutInput" value="8" min="2" max="30">
+            </div>
+            <div>
+              <label class="field-label" for="probeParallelInput">Параллельных проверок (1–32)</label>
+              <input type="number" class="input" id="probeParallelInput" value="6" min="1" max="32">
+            </div>
+          </div>
+          <div class="mt-16">
+            <button type="button" class="btn btn-primary" id="btnSaveChecks">Сохранить параметры проверок</button>
+          </div>
+        </div>
+
+        <!-- 9.4 Сборка zapret -->
+        <div id="settingsPanel-bundle" class="card hidden">
+          <div class="card-label"><span>СБОРКА ZAPRET</span></div>
+          <div class="mb-12">
+            <label class="field-label" for="gameFilterSelect">Игровой фильтр</label>
+            <select class="select" id="gameFilterSelect">
+              <option value="disabled">Выключен</option>
+              <option value="all">TCP и UDP</option>
+              <option value="tcp">Только TCP</option>
+              <option value="udp">Только UDP</option>
+            </select>
+          </div>
+
+          <div class="split-2-eq mb-12">
+            <div>
+              <label class="field-label" for="tcpRangeInput">Диапазон TCP, например 1024-65535</label>
+              <input type="text" class="input" id="tcpRangeInput" placeholder="1024-65535" value="1024-65535">
+            </div>
+            <div>
+              <label class="field-label" for="udpRangeInput">Диапазон UDP</label>
+              <input type="text" class="input" id="udpRangeInput" placeholder="1024-65535" value="1024-65535">
+            </div>
+          </div>
+          <div class="mb-12">
+            <button type="button" class="btn btn-sm" id="btnSavePortRanges">Сохранить диапазоны</button>
+          </div>
+
+          <div class="mb-12">
+            <label class="field-label" for="ipsetModeSelect">Режим ipset</label>
+            <select class="select" id="ipsetModeSelect">
+              <option value="none">Выключен</option>
+              <option value="loaded">По списку</option>
+              <option value="any">Любые адреса</option>
+            </select>
+            <p class="muted mt-8" id="ipsetModeHint">Обход применяется только к доменам из списков, IP-фильтр выключен.</p>
+          </div>
+
+          <div class="mt-16 divider-top">
+            <div class="switch-title mb-8">Подмена фейк-пакетов</div>
+            <div class="split-2-eq mb-12">
+              <div>
+                <label class="field-label" for="fakeSlotSelect">Слот фейк-пакета</label>
+                <select class="select" id="fakeSlotSelect">
+                  <option value="ACTIVE_DISCORD_UDP.bin">Discord UDP (ACTIVE_DISCORD_UDP.bin)</option>
+                  <option value="ACTIVE_GAME_UDP.bin">Игровой фильтр UDP (ACTIVE_GAME_UDP.bin)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="fakeSourceSelect">Источник</label>
+                <select class="select" id="fakeSourceSelect">
+                  <option value="quic_initial_www_google_com">quic_initial_www_google_com</option>
+                  <option value="tls_clienthello_www_google_com">tls_clienthello_www_google_com</option>
+                </select>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm" id="btnReplaceFake">Заменить фейк</button>
+          </div>
+        </div>
+
+        <!-- 9.5 Файлы -->
+        <div id="settingsPanel-files" class="card hidden">
+          <div class="card-label"><span>ФАЙЛЫ И РЕЗЕРВНЫЕ КОПИИ</span></div>
+          <div class="kv-row mb-12">
+            <span class="kv-key">Папка установки</span>
+            <span class="kv-leader"></span>
+            <span class="kv-val mono" id="installDirText">C:\Program Files\ZapretXmel</span>
+          </div>
+          <div class="row mb-12">
+            <button type="button" class="btn btn-sm" id="btnOpenInstallDir">Открыть папку</button>
+            <button type="button" class="btn btn-sm" id="btnRelocateDir">Сменить папку…</button>
+          </div>
+
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">Ярлык на рабочем столе</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkShortcutDesktop" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="switch-info"><div class="switch-title">В меню «Пуск» — чтобы находилась поиском Windows</div></div>
+            <label class="switch"><input type="checkbox" class="switch-input" id="chkShortcutStart" checked><span class="switch-track"><span class="switch-thumb"></span></span></label>
+          </div>
+
+          <div class="row mt-16">
+            <button type="button" class="btn" id="btnShowWelcome">Показать окно знакомства</button>
+            <button type="button" class="btn" id="btnBackupExport">Выгрузить настройки</button>
+            <button type="button" class="btn" id="btnBackupImport">Загрузить настройки</button>
+          </div>
+        </div>
+
+        <!-- 9.6 Удаление -->
+        <div id="settingsPanel-uninstall" class="card hidden">
+          <div class="card-label"><span>УДАЛЕНИЕ КОМПОНЕНТОВ</span></div>
+          <p class="muted mb-12">Служба Windows, драйвер WinDivert, ядро zapret, прокси Telegram и данные приложения можно аккуратно удалить отсюда.</p>
+          <div class="action-stack">
+            <button type="button" class="btn btn-danger" id="btnRemoveCore">Удалить ядро zapret</button>
+            <button type="button" class="btn btn-danger" id="btnRemoveProxy">Удалить прокси для Telegram</button>
+            <button type="button" class="btn btn-danger" id="btnRemoveAll">Удалить все данные программы</button>
+            <button type="button" class="btn" id="btnResetSettings">Сбросить настройки темы</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 10. ПОДДЕРЖКА ==================== -->
+      <section class="view-section" id="view-support">
+        <div class="split-2-eq">
+          <div class="card">
+            <div class="card-label"><span>СООБЩЕСТВО И ПОМОЩЬ</span></div>
+            <p class="muted mb-12">Если программа пригодилась, поставьте ей звезду на GitHub и поделитесь ссылкой с друзьями.</p>
+            <div class="action-stack mb-12">
+              <button type="button" class="btn btn-primary btn-full" id="btnSuppReport">Сообщить о поломке</button>
+              <button type="button" class="btn btn-full" id="btnSuppForum">Форум в Telegram (t.me/XmelNet)</button>
+              <button type="button" class="btn btn-spread" id="btnSuppStar">
+                <span>Поставить звезду на GitHub</span>
+                <span class="mono" id="suppStarCount">★ 1 428</span>
+              </button>
+              <button type="button" class="btn btn-full" id="btnSuppShare">Скопировать ссылку для друзей</button>
+            </div>
+
+            <div class="divider-top">
+              <div class="card-label mb-8"><span>СПАСИБО ЭТИМ ЛЮДЯМ</span></div>
+              <div class="kv-list">
+                <div class="kv-row">
+                  <span class="kv-key">bol-van</span>
+                  <span class="kv-leader"></span>
+                  <span class="kv-val muted">ядро zapret / nfqws / winws</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">Flowseal</span>
+                  <span class="kv-leader"></span>
+                  <span class="kv-val muted">сборки стратегий, ipset и hosts</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">igorxmel и сообщество</span>
+                  <span class="kv-leader"></span>
+                  <span class="kv-val muted">ZapretXmel и оболочки</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-label"><span>ДОБРОВОЛЬНАЯ ПОДДЕРЖКА</span></div>
+            <p class="muted mb-12">Программа бесплатная и останется такой. Переводите только в указанной сети.</p>
+            <div class="kv-list">
+              <div class="kv-row">
+                <div class="minw-0 flex-1"><div class="switch-title">TON</div><div class="mono muted">UQBx...9fK2</div></div>
+                <button type="button" class="btn btn-sm" data-copy="UQBx7mZapretXmelDemoWalletAddress9fK2">Скопировать</button>
+              </div>
+              <div class="kv-row">
+                <div class="minw-0 flex-1"><div class="switch-title">USDT (TRC-20)</div><div class="mono muted">TRx9...4mP8</div></div>
+                <button type="button" class="btn btn-sm" data-copy="TRx9ZapretXmelDemoTrc20WalletAddress4mP8">Скопировать</button>
+              </div>
+              <div class="kv-row">
+                <div class="minw-0 flex-1"><div class="switch-title">Bitcoin (BTC)</div><div class="mono muted">bc1q...7vN1</div></div>
+                <button type="button" class="btn btn-sm" data-copy="bc1qzapretxmeldemobtcwalletaddress7vn1">Скопировать</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 11. ЛОГИ ==================== -->
+      <section class="view-section" id="view-logs">
+        <div class="card">
+          <div class="row-between mb-12">
+            <div class="seg-tabs" id="logSourceTabs">
+              <button type="button" class="seg-tab active" data-lsource="engine">Вывод winws</button>
+              <button type="button" class="seg-tab" data-lsource="proxy">Прокси Telegram</button>
+              <button type="button" class="seg-tab" data-lsource="app">Журнал программы</button>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="btnLogsRefresh" title="Обновить журнал">↻ Обновить</button>
+              <button type="button" class="btn btn-sm" id="btnLogsClear">Очистить</button>
+              <button type="button" class="btn btn-sm" id="btnLogsCopy">Скопировать</button>
+              <button type="button" class="btn btn-sm" id="btnLogsOpenFolder">Открыть папку с логами</button>
+            </div>
+          </div>
+          <div class="input-clear-wrap mb-12">
+            <input type="text" class="input" id="logsSearch" placeholder="Поиск по строкам">
+            <button type="button" class="input-clear-btn" id="btnLogsSearchClear" aria-label="Очистить поиск">×</button>
+          </div>
+          <div class="code-well code-well-logs" id="logsOutput"></div>
+          <div class="row-between mt-12">
+            <span class="mono muted" id="logsCountLabel">Строк: 0</span>
+            <span class="muted">Ключи прокси, имя пользователя, MAC и IPv4 маскируются автоматически.</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- Mini-Window Overlay (~340x460) -->
+<div class="mini-overlay" id="miniOverlay" role="dialog" aria-label="Мини-окно">
+  <div class="mini-window">
+    <div class="row-between">
+      <div class="brand-name">Zapret<span class="xmel">Xmel</span> <span class="mono muted text-xs">mini</span></div>
+      <div class="row">
+        <button type="button" class="btn btn-sm hidden" id="btnMiniHasUpdates">Есть обновления</button>
+        <button type="button" class="win-btn" id="btnExitMini" title="Полное окно">↗</button>
+      </div>
+    </div>
+
+    <div class="action-stack">
+      <button type="button" class="btn btn-primary btn-full" id="btnMiniBypass">Обход блокировок: выкл</button>
+      <button type="button" class="btn btn-full" id="btnMiniTg">Telegram: не установлен</button>
+    </div>
+
+    <div>
+      <label class="field-label" for="miniStrategySelect">Стратегия</label>
+      <select class="select" id="miniStrategySelect"></select>
+    </div>
+
+    <div>
+      <label class="field-label" for="miniSiteInput">Быстрая проверка сайта</label>
+      <div class="row">
+        <input type="text" class="input flex-1 minw-0" id="miniSiteInput" placeholder="youtube.com">
+        <button type="button" class="btn btn-sm" id="btnMiniCheck">Проверить</button>
+      </div>
+      <div class="mono muted mt-8 text-xs" id="miniCheckResult">обход выключен</div>
+    </div>
+
+    <div class="row-between divider-top-sm">
+      <label class="muted" for="miniAllSections">Все разделы</label>
+      <select class="select mini-sections-select" id="miniAllSections"></select>
+    </div>
+  </div>
+</div>
+
+<!-- Universal Modal -->
+<div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-card" id="modalCard">
+    <div class="modal-header">
+      <h2 class="modal-title" id="modalTitle">Заголовок</h2>
+      <button type="button" class="win-btn" id="modalClose" aria-label="Закрыть">×</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
