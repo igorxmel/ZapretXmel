@@ -161,6 +161,37 @@ def test_preview_keeps_custom_titlebar_settings(tmp_path):
     assert load_preview_package(package).titlebar == style
 
 
+_TITLEBAR_TEST_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489000000"
+    "0a49444154789c636000020000050001e9fadcd80000000049454e44ae426082"
+)
+
+@pytest.mark.parametrize("role, filename, data, accepted", [
+    ("close", "cat.png", _TITLEBAR_TEST_PNG, True),
+    ("restore", "cat.png", _TITLEBAR_TEST_PNG, True),
+    ("return", "cat.png", _TITLEBAR_TEST_PNG, False),
+    ("close", "missing.png", _TITLEBAR_TEST_PNG, False),
+    ("close", "cat.png", b"not a PNG", False),
+    ("close", "cat.png",
+     _TITLEBAR_TEST_PNG[:16] + bytes.fromhex("00000061") + _TITLEBAR_TEST_PNG[20:],
+     False),
+])
+def test_titlebar_icons_are_small_png_files_in_package(tmp_path, role, filename, data, accepted):
+    package = tmp_path / "console"
+    copytree(CATALOG / "console", package)
+    (package / "cat.png").write_bytes(data)
+    manifest_path = package / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["files"]["cat.png"] = ""
+    manifest["titlebar"] = {"icons": {role: filename}}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    if accepted:
+        assert load_preview_package(package).titlebar == manifest["titlebar"]
+    else:
+        with pytest.raises(PackageError, match="titlebar"):
+            load_preview_package(package)
+
+
 @pytest.mark.parametrize(("current", "minimum", "tested_with", "accepted"), [
     ("0.6.3-rc.2", "0.6.3", "0.6.3", False),
     ("0.6.3", "0.6.3-rc.2", "0.6.3", True),

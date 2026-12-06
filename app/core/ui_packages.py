@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,10 @@ DEMO_PACKAGE_ID = "console"
 PACKAGE_ID = re.compile(r"[a-z][a-z0-9-]{0,47}")
 FILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\.[a-z]{2,5}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+_TITLEBAR_ICON_KEYS = frozenset({"minimize", "maximize", "restore", "close"})
+_TITLEBAR_ICON_BYTES = 32 * 1024
+_TITLEBAR_ICON_SIDE = 96
+TitlebarStyle = dict[str, str | int | dict[str, str]]
 
 
 class PackageError(ValueError):
@@ -51,7 +56,7 @@ class AppCompatibility:
 class UiPackage:
     routes: dict[str, tuple[str, bytes]]
     missing: tuple[str, ...]
-    titlebar: dict[str, str | int] = field(default_factory=dict)
+    titlebar: TitlebarStyle = field(default_factory=dict)
     compatibility: AppCompatibility | None = None
     dialogs: dict[str, str | int] = field(default_factory=dict)
 
@@ -78,12 +83,15 @@ def _app_compatibility(manifest: dict) -> AppCompatibility | None:
     return AppCompatibility(data["minimum"], data["testedWith"])
 
 
-def _titlebar(manifest: dict) -> dict[str, str | int]:
+def _titlebar(manifest: dict, routes: dict[str, tuple[str, bytes]]) -> TitlebarStyle:
     style = manifest.get("titlebar", {})
     colors = {"background", "foreground", "button", "accent"}
-    if not isinstance(style, dict) or style.keys() - (colors | {"radius"}):
+    if not isinstance(style, dict) or style.keys() - (colors | {"radius", "icons"}):
         raise PackageError("Неизвестный параметр оформления верхней панели.")
     for key, value in style.items():
+        if key == "icons":
+            _validate_titlebar_icons(value, routes)
+            continue
         valid = (
             type(value) is int and 0 <= value <= 12 if key == "radius"
             else isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
@@ -91,6 +99,27 @@ def _titlebar(manifest: dict) -> dict[str, str | int]:
         if not valid:
             raise PackageError(f"Недопустимое значение titlebar.{key}.")
     return style
+
+
+def _validate_titlebar_icons(icons: object, routes: dict[str, tuple[str, bytes]]) -> None:
+    if not isinstance(icons, dict) or icons.keys() - _TITLEBAR_ICON_KEYS:
+        raise PackageError("Допустимые ключи titlebar.icons: minimize, maximize, restore, close.")
+    for key, filename in icons.items():
+        if not isinstance(filename, str) or not FILE_NAME.fullmatch(filename):
+            raise PackageError(f"Недопустимое имя файла в titlebar.icons.{key}.")
+        mime, data = routes.get("/" + filename, ("", b""))
+        if mime != "image/png" or not _is_titlebar_png(data):
+            raise PackageError(
+                f"titlebar.icons.{key} требует PNG до 32 КиБ и 96 × 96 из списка files."
+            )
+
+
+def _is_titlebar_png(data: bytes) -> bool:
+    if not 33 <= len(data) <= _TITLEBAR_ICON_BYTES or not data.startswith(
+        bytes.fromhex("89504e470d0a1a0a0000000d49484452")
+    ):
+        return False
+    return all(1 <= side <= _TITLEBAR_ICON_SIDE for side in struct.unpack_from(">II", data, 16))
 
 
 def _dialog_style(manifest: dict) -> dict[str, str | int]:
@@ -256,4 +285,6 @@ def _assemble_package(
         remaining -= len(data)
         routes["/" + file] = (mime, data)
     routes["/"] = routes["/index.html"]
-    return UiPackage(routes, missing, _titlebar(manifest), compatibility, _dialog_style(manifest))
+    return UiPackage(
+        routes, missing, _titlebar(manifest, routes), compatibility, _dialog_style(manifest)
+    )

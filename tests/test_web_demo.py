@@ -79,6 +79,30 @@ def test_desktop_ticket_works_only_once(demo):
         claim(str(server.server_port), server.launch_ticket)
 
 
+def test_desktop_claim_can_carry_and_load_caption_icons(demo):
+    from tools.webview_demo import claim, load_caption_icons
+
+    server, _ = demo
+    # Для декодирования в WebView в этом тесте достаточно заголовка PNG.
+    image = bytes.fromhex(
+        "89504e470d0a1a0a0000000d494844520000001000000010080600000000000000"
+    )
+    for name in ("close", "minimize", "maximize", "restore"):
+        server.routes[f"/{name}.png"] = ("image/png", image)
+    server.titlebar = {
+        "background": "#223044", "foreground": "#F8FAFC", "button": "#2E445F",
+        "accent": "#87C9FF", "radius": 10,
+        "icons": {name: f"{name}.png" for name in ("close", "minimize", "maximize", "restore")},
+    }
+    url, style = claim(str(server.server_port), server.launch_ticket)
+    assert style == server.titlebar
+    assert load_caption_icons(url, style) == {name: image for name in style["icons"]}
+    assert load_caption_icons(url, {"icons": {"close": "../close.png"}}) == {}
+    assert load_caption_icons(url, {"icons": {"close": "https://example.com/close.png"}}) == {}
+    server.routes["/close.png"] = ("image/png", image + bytes(32 * 1024))
+    assert load_caption_icons(url, {"icons": {"close": "close.png"}}) == {}
+
+
 def test_expired_desktop_ticket_is_rejected(demo):
     from tools.webview_demo import claim
 

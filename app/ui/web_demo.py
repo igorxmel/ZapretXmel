@@ -148,7 +148,7 @@ class DemoServer(HTTPServer):
     """Сервер одного сеанса, доступный через IPv4 loopback."""
 
     def __init__(self, routes: dict[str, tuple[str, bytes]], call: Callable[[str, dict], dict],
-                 titlebar: dict[str, str | int] | None = None):
+                 titlebar: ui_packages.TitlebarStyle | None = None):
         self.routes = routes
         self.titlebar = titlebar or {}
         self.call = call
@@ -342,7 +342,7 @@ def start_demo(
     app, window, *, routes=None, open_webview: bool = False,
     automatic: bool = False, on_ready: Callable[[], None] | None = None,
     package_name: str = "console", preview: bool = False,
-    titlebar: dict[str, str | int] | None = None,
+    titlebar: ui_packages.TitlebarStyle | None = None,
     dialog_style: dict[str, str | int] | None = None,
 ) -> bool:
     def report_error(message: str) -> None:

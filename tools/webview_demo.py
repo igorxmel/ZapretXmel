@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import re
+import struct
 import sys
 from getpass import getpass
 from http.client import HTTPConnection, HTTPException
@@ -13,6 +14,11 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 _SESSION_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
+_CLAIM_BYTES = 2048
+_ICON_BYTES = 32 * 1024
+_ICON_SIDE = 96
+_ICON_KEYS = ("minimize", "maximize", "restore", "close")
+_ICON_FILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\.png")
 
 
 def valid_session_url(value: str) -> bool:
@@ -48,7 +54,10 @@ def claim(port: str, ticket: str) -> tuple[str, dict]:
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError
-        value = json.loads(response.read(512))
+        body = response.read(_CLAIM_BYTES + 1)
+        if len(body) > _CLAIM_BYTES:
+            raise ValueError
+        value = json.loads(body)
     finally:
         connection.close()
     url = value["url"]
@@ -60,6 +69,35 @@ def claim(port: str, ticket: str) -> tuple[str, dict]:
     if not isinstance(style, dict):
         raise ValueError
     return url, style
+
+
+def load_caption_icons(url: str, style: dict) -> dict[str, bytes]:
+    if not valid_session_url(url):
+        return {}
+    declared = style.get("icons")
+    if not isinstance(declared, dict):
+        return {}
+    result = {}
+    for key in _ICON_KEYS:
+        file = declared.get(key)
+        if not isinstance(file, str) or not _ICON_FILE.fullmatch(file):
+            continue
+        connection = HTTPConnection("127.0.0.1", urlsplit(url).port, timeout=1)
+        try:
+            connection.request("GET", f"/{file}")
+            response = connection.getresponse()
+            if response.status != 200 or response.headers.get_content_type() != "image/png":
+                continue
+            data = response.read(_ICON_BYTES + 1)
+        except (OSError, HTTPException):
+            continue
+        finally:
+            connection.close()
+        if 33 <= len(data) <= _ICON_BYTES and data.startswith(
+            bytes.fromhex("89504e470d0a1a0a0000000d49484452")
+        ) and all(1 <= side <= _ICON_SIDE for side in struct.unpack_from(">II", data, 16)):
+            result[key] = data
+    return result
 
 
 def smoke() -> int:
@@ -101,7 +139,10 @@ def host_status(port: int, ticket: str, event: str) -> bool:
         connection.close()
 
 
-def install_return_bar(form, surface, on_return, style: dict | None = None) -> None:
+def install_return_bar(
+    form, surface, on_return, style: dict | None = None,
+    icons: dict[str, bytes] | None = None,
+) -> None:
     """Нативная панель остаётся вне области, которую рисует оболочка."""
     import System.Windows.Forms as forms
     from System.Drawing import (
@@ -179,6 +220,9 @@ def install_return_bar(form, surface, on_return, style: dict | None = None) -> N
     chrome.Dock = forms.DockStyle.Top
     chrome.Height = pixels(38)
     chrome.BackColor = chrome_bg
+    # WinForms и WebView2 могут перерисовываться отдельно при восстановлении окна.
+    form.BackColor = chrome_bg
+    surface.DefaultBackgroundColor = chrome_bg
 
     action = forms.Button()
     action.Name = "shell-return"
@@ -390,16 +434,61 @@ def install_return_bar(form, surface, on_return, style: dict | None = None) -> N
     action.Click += request_return
     action.MouseUp += hide_on_right_click
     action.KeyDown += hide_on_menu_key
-    install_caption_controls(form, chrome, pixels, legible(chrome_fg, chrome_bg), action)
+    install_caption_controls(
+        form, chrome, surface, pixels, legible(chrome_fg, chrome_bg), action,
+        {} if high_contrast else icons or {}, high_contrast,
+    )
     form.Controls.Add(chrome)
     surface.BringToFront()
 
 
-def install_caption_controls(form, chrome, pixels, foreground, return_button) -> None:
+def _caption_bitmaps(form, data: dict[str, bytes]) -> dict:
+    from System import Array, Byte
+    from System.Drawing import Bitmap, Image
+    from System.IO import MemoryStream
+
+    bitmaps = {}
+    for key, content in data.items():
+        try:
+            with (
+                MemoryStream(Array[Byte](content), False) as stream,
+                Image.FromStream(stream, False, True) as image,
+            ):
+                bitmaps[key] = Bitmap(image)
+        except Exception:  # noqa: BLE001 — повреждённый PNG оставляет штатный значок
+            continue
+    def dispose(*_):
+        for bitmap in bitmaps.values():
+            bitmap.Dispose()
+
+    form.Disposed += dispose
+    return bitmaps
+
+
+def _tint_native_frame(hwnd: int, color) -> None:
+    # Цвет не-клиентской зоны при переходе между обычным и развёрнутым окном.
+    try:
+        dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+        apply = dwm.DwmSetWindowAttribute
+        apply.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        apply.restype = ctypes.c_long
+        colour = ctypes.c_uint32(color.R | color.G << 8 | color.B << 16)
+        for attribute in (34, 35):  # DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR
+            apply(hwnd, attribute, ctypes.byref(colour), ctypes.sizeof(colour))
+    except OSError:
+        pass
+
+
+def install_caption_controls(
+    form, chrome, surface, pixels, foreground, return_button,
+    icons: dict[str, bytes], high_contrast: bool,
+) -> None:
     """Создаёт оконные кнопки, сохраняя системную рамку для изменения размера."""
     import System.Windows.Forms as forms
-    from System.Drawing import Color, Pen, Size
-    from System.Drawing.Drawing2D import SmoothingMode
+    from System.Drawing import Color, Pen, Rectangle, Size
+    from System.Drawing.Drawing2D import InterpolationMode, SmoothingMode
+
+    bitmaps = _caption_bitmaps(form, icons) if icons else {}
 
     controls = forms.FlowLayoutPanel()
     controls.Name = "shell-window-controls"
@@ -415,10 +504,24 @@ def install_caption_controls(form, chrome, pixels, foreground, return_button) ->
         else:
             form.WindowState = forms.FormWindowState.Maximized
 
+    def restore_content_focus(_, event):
+        if event.Button == forms.MouseButtons.Left:
+            surface.Focus()
+
     def paint_caption(button, event):
         graphics = event.Graphics
         graphics.SmoothingMode = SmoothingMode.AntiAlias
         x, y = button.Width // 2, button.Height // 2
+        role = str(button.Name).removeprefix("shell-")
+        if role == "maximize" and form.WindowState == forms.FormWindowState.Maximized:
+            role = "restore"
+        if bitmap := bitmaps.get(role):
+            scale = pixels(18) / max(bitmap.Width, bitmap.Height)
+            width = max(1, round(bitmap.Width * scale))
+            height = max(1, round(bitmap.Height * scale))
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic
+            graphics.DrawImage(bitmap, Rectangle(x - width // 2, y - height // 2, width, height))
+            return
         half = pixels(5)
         with Pen(foreground, max(1, form.DeviceDpi / 96)) as stroke:
             if button.Name == "shell-minimize":
@@ -456,6 +559,9 @@ def install_caption_controls(form, chrome, pixels, foreground, return_button) ->
         button.Size = Size(pixels(42), chrome.Height)
         button.Paint += paint_caption
         button.Click += clicked
+        if name == "maximize":
+            # После мыши убираем рамку фокуса WinForms, для клавиатуры оставляем.
+            button.MouseClick += restore_content_focus
         controls.Controls.Add(button)
     form.Resize += lambda *_: controls.Invalidate(True)
     chrome.Controls.Add(controls)
@@ -472,6 +578,8 @@ def install_caption_controls(form, chrome, pixels, foreground, return_button) ->
     current = user.GetWindowLongW(hwnd, index)
     extend_titlebar_to_top(form, user, hwnd)
     user.SetWindowLongW(hwnd, index, current & ~caption)
+    if not high_contrast:
+        _tint_native_frame(hwnd, chrome.BackColor)
     user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0037)  # SWP_FRAMECHANGED и без перемещения
 
     def drag(_, event):
@@ -534,6 +642,7 @@ def extend_titlebar_to_top(form, user, hwnd: int) -> None:
 
 def isolate_webview(
     url: str, ready: Event, failed: Event, on_return, style: dict | None = None,
+    icons: dict[str, bytes] | None = None,
 ) -> None:
     """Устанавливает ограничения до первой навигации, даже при ошибке хоста."""
     from webview.guilib import initialize
@@ -599,7 +708,7 @@ def isolate_webview(
             core.WebResourceRequested += resource
             core.NavigationCompleted += completed
             core.ProcessFailed += lambda *_: failed.set()
-            install_return_bar(_backend.form, sender, on_return, style)
+            install_return_bar(_backend.form, sender, on_return, style, icons)
             core.Navigate(url)
         except Exception:  # noqa: BLE001 — при неполной изоляции страница не запускается
             failed.set()
@@ -665,7 +774,8 @@ def main() -> int:
             if not ticket or host_status(port, ticket, "return"):
                 window.destroy()
 
-        isolate_webview(url, ready, failed, return_to_standard, style)
+        icons = load_caption_icons(url, style)
+        isolate_webview(url, ready, failed, return_to_standard, style, icons)
         window = webview.create_window(
             "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket)
         )
