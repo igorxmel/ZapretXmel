@@ -519,6 +519,7 @@ class ProfilesView(QWidget):
             self._apply_profile()
 
     def _apply_profile(self) -> None:
+        self._reload_profiles()
         profile = self._current_profile()
         if profile is not None:
             self.controller.start_profile(profile)
