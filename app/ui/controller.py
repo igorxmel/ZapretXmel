@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import logging
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from app.core import (
+    batfile,
     coreinfo,
     coverage,
     foreign,
@@ -23,6 +26,7 @@ from app.core import (
     repair,
     service,
     stability,
+    status_client,
     strategies,
     telegram,
     vpnpause,
@@ -81,6 +85,9 @@ class Status:
     network_label: str = ""
     network_quality: netspeed.Quality = "unknown"
     log_tail: list[str] = field(default_factory=list)
+    youtube_ws_mode: str = ""
+    youtube_ws_modes: tuple[str, ...] = ()
+    service_via_helper: bool = False
 
     @property
     def is_active(self) -> bool:
@@ -101,6 +108,8 @@ class Status:
 
 class Controller(QObject):
     """Единая точка управления обходом."""
+
+    managed_service = False
 
     status_changed = pyqtSignal(object)
     busy_changed = pyqtSignal(bool)
@@ -143,6 +152,7 @@ class Controller(QObject):
         # останавливался бы при каждом переключении экрана.
         self.telegram = TelegramProxy()
 
+        self._core_switch_task: Task | None = None
         self._poll_task: Task | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_INTERVAL_MS)
@@ -391,7 +401,7 @@ class Controller(QObject):
         Фоновый поток держит эти операции вне цикла интерфейса.
         """
         info = coreinfo.describe()
-        service_state = service.query_state()
+        service_state, service_via_helper = status_client.core_status()
         service_present = service_state != "not_installed"
         snapshot = processes.all_names()
         winws_pids = processes.pids_named(*paths.WINWS_NAMES, snapshot=snapshot)
@@ -420,6 +430,7 @@ class Controller(QObject):
             core_version=info.version,
             strategy_count=info.strategy_count,
             service_state=service_state,
+            service_via_helper=service_via_helper,
             service_strategy=service.installed_strategy(),
             winws_count=running,
             run_mode="process" if own_process_alive else "service",
@@ -449,7 +460,40 @@ class Controller(QObject):
         elif service_state == "running":
             status.active_strategy = status.service_strategy
 
+        youtube_ws_strategy = self._youtube_ws_strategy(status)
+        if youtube_ws_strategy is not None:
+            # Стратегия или ядро могли исчезнуть во время замены файлов.
+            with suppress(OSError):
+                status.youtube_ws_mode, status.youtube_ws_modes = batfile.youtube_ws_settings(
+                    youtube_ws_strategy,
+                )
         return status
+
+    @staticmethod
+    def _youtube_ws_strategy(status: Status) -> Path | None:
+        if not status.core_present or status.foreign_install:
+            return None
+        name = status.active_strategy if status.is_active else status.selected_strategy
+        if not name or Path(name).name != name:
+            return None
+        return paths.core_dir() / f"{name}.bat"
+
+    def set_youtube_ws_mode(self, mode: str) -> None:
+        if not self.require_core_admin():
+            return
+        path = self._youtube_ws_strategy(self.status)
+        if path is None or mode == self.status.youtube_ws_mode:
+            return
+        try:
+            batfile.save_youtube_ws_mode(path, mode)
+        except (OSError, ValueError) as error:
+            self.error.emit(f"Не удалось изменить режим загрузки YouTube. {error}")
+            return
+        status = self.refresh()
+        message = "Режим загрузки YouTube сохранён."
+        if status.is_active:
+            message += " Перезапустите обход, чтобы применить изменение."
+        self.message.emit(message)
 
     def _publish(self, status: Status) -> None:
         self.status = status
@@ -563,6 +607,12 @@ class Controller(QObject):
         self.settings.save()
         return available[0]
 
+    def require_core_admin(self) -> bool:
+        if not self.managed_service:
+            return True
+        self.error.emit("Для этого действия запустите ZapretXmel от имени администратора.")
+        return False
+
     def select_strategy(self, name: str) -> None:
         self.settings.selected_strategy = name
         self.settings.save()
@@ -590,6 +640,9 @@ class Controller(QObject):
 
     def _launch(self, replace_foreign: bool) -> None:
         """Сам запуск — службой или обычным процессом, без оглядки на VPN."""
+        if self.managed_service:
+            self._switch_managed(enable=True)
+            return
         spec = self.selected_spec()
         if spec is None:
             self.error.emit("Не выбрана стратегия — сначала установите ядро.")
@@ -621,8 +674,41 @@ class Controller(QObject):
             self._set_busy(False)
             self.refresh()
 
+    def _switch_managed(self, *, enable: bool) -> None:
+        if self._core_switch_task is not None and self._core_switch_task.isRunning():
+            return
+        if not status_client.can_control_core():
+            self.error.emit("Настройте службу ядра в ZapretXmel от имени администратора.")
+            return
+        installed = service.installed_strategy()
+        selected = self.settings.selected_strategy
+        if (
+            self.status.foreign_install or not installed
+            or (enable and self.settings.run_mode != "service")
+            or (enable and selected and selected != installed)
+        ):
+            self.error.emit("Для этого действия запустите ZapretXmel от имени администратора.")
+            return
+        self._set_busy(True)
+        task = Task(status_client.control_core, enable=enable)
+        task.done.connect(self._managed_switch_done)
+        task.failed.connect(self.error.emit)
+        task.finished.connect(self._managed_switch_finished)
+        self._core_switch_task = task
+        task.start()
+
+    def _managed_switch_done(self, _result: object) -> None:
+        self.message.emit("Команда передана службе ядра")
+
+    def _managed_switch_finished(self) -> None:
+        self._set_busy(False)
+        self.refresh()
+
     def stop(self) -> None:
-        """Выключает обход: снимает службу и все процессы winws."""
+        """Выключает обход."""
+        if self.managed_service:
+            self._switch_managed(enable=False)
+            return
         self._set_busy(True)
         try:
             if self._process is not None:
@@ -742,6 +828,8 @@ class Controller(QObject):
         """
         from app.core import appprofile
 
+        if not self.require_core_admin():
+            return
         if profile.name in self._profiles:
             return
 
@@ -856,6 +944,8 @@ class Controller(QObject):
 
         from app.core import location
 
+        if not self.require_core_admin():
+            return None
         was_active = self.status.is_active
         telegram_was_running = self.telegram.is_running()
 
@@ -907,6 +997,8 @@ class Controller(QObject):
 
     def restart(self) -> None:
         """Перезапуск нужен после смены стратегии, списков или игрового фильтра."""
+        if not self.require_core_admin():
+            return
         was_active = self.status.is_active
         self.stop()
         if was_active:
@@ -919,6 +1011,8 @@ class Controller(QObject):
         жил без запущенного интерфейса.
         """
         self.stop_polling()
+        if self._core_switch_task is not None and self._core_switch_task.isRunning():
+            self._core_switch_task.wait()
         self.telegram.stop()
         for process in self._profiles.values():
             process.stop()

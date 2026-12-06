@@ -23,7 +23,7 @@ from typing import Literal
 
 from app.core import paths
 from app.core.probe import discord
-from app.core.probe.http import Outcome, check_target
+from app.core.probe.http import Outcome, check_target, probe_http3
 from app.core.probe.targets import Target, load, parse
 
 log = logging.getLogger(__name__)
@@ -32,6 +32,8 @@ Kind = Literal["http", "discord"]
 
 # Группа, которую заменяет пошаговая проверка клиента Discord.
 DISCORD_GROUP = "Discord"
+# Эти штатные веб-цели принимают прямой HTTP/3 на том же адресе, что и HTTPS.
+HTTP3_HOSTS = {"www.youtube.com", "www.google.com"}
 
 USER_TARGETS_NAME = "targets-user.txt"
 
@@ -72,6 +74,7 @@ class ServiceResult:
     checks: list[CheckResult] = field(default_factory=list)
     # Говорит ли этот сервис хоть что-нибудь об обходе. См. Service.
     measures_bypass: bool = True
+    http3: CheckResult | None = None
 
     @property
     def total(self) -> int:
@@ -92,7 +95,11 @@ class ServiceResult:
 
     @property
     def label(self) -> str:
-        return f"{self.service} {self.ok_count}/{self.total}"
+        label = f"{self.service} {self.ok_count}/{self.total}"
+        if self.http3 is not None:
+            mark = {"✓": "✓", "сбой": "✗", "не проверен": "—"}[self.http3.detail]
+            label += f" · HTTP/3 {mark}"
+        return label
 
 
 @dataclass(frozen=True)
@@ -172,6 +179,21 @@ def discover(include_discord_steps: bool = True) -> list[Service]:
         services.append(Service(name=DISCORD_GROUP, kind="discord"))
 
     return services
+
+
+def http3_target(service: Service) -> Target | None:
+    return next((target for target in service.targets
+                 if target.url.startswith("https://") and target.host in HTTP3_HOSTS), None)
+
+
+def check_http3(target: Target, timeout: int) -> CheckResult:
+    result = probe_http3(target, timeout)
+    if result is None:
+        return CheckResult(name="HTTP/3", ok=False, detail="не проверен", target=target.name,
+                           reason="curl без HTTP/3")
+    ok = result.outcome is Outcome.OK and result.http_code not in ("", "000")
+    return CheckResult(name="HTTP/3", ok=ok, detail="✓" if ok else "сбой",
+                       target=target.name, reason=result.detail, elapsed_ms=result.elapsed_ms)
 
 
 def check(service: Service, timeout: int = 6, parallel: int = 1) -> ServiceResult:

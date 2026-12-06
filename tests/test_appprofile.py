@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from ipaddress import IPv4Network
 from pathlib import Path
 
 import pytest
@@ -185,6 +186,42 @@ def test_strategy_without_sections_is_rejected(lists_dir: Path) -> None:
 # --- хранение -----------------------------------------------------------
 
 
+def test_steam_profile_is_ready_to_use_and_keeps_user_changes(lists_dir: Path, spec) -> None:
+    profile = appprofile.ensure_steam_profile()
+    assert not profile.is_empty and not profile.auto_start
+    assert all(IPv4Network(address).is_global for address in profile.addresses)
+    assert 27015 in profile.tcp_ports and 4380 in profile.udp_ports
+    built = appprofile.as_spec(profile, spec)
+    assert sum(arg.startswith("--ipset=") for arg in built.argv) == 2
+
+    profile.tcp_ports = [27015]
+    appprofile.save(profile)
+    assert appprofile.ensure_steam_profile() == profile
+    assert appprofile.load_all() == [profile]
+
+
+@pytest.mark.parametrize("name", appprofile.GAMING_LISTS)
+def test_import_gaming_profile_keeps_domains_and_ip_scopes(name, lists_dir: Path, spec) -> None:
+    profile = appprofile.ensure_gaming_profile(name)
+    assert profile.gaming_list and profile.addresses and profile.domains
+    assert not profile.is_empty and not profile.auto_start
+    assert appprofile.ensure_gaming_profile(name) == profile
+    built = appprofile.as_spec(profile, spec)
+    assert len(built.sections) == 4
+    assert sum(arg.startswith("--hostlist=") for arg in built.argv) == 2
+    assert sum(arg.startswith("--ipset=") for arg in built.argv) == 2
+    assert "--wf-tcp=80,443,1024-65535" in built.argv
+    assert "--wf-udp=443,1024-65535" in built.argv
+
+
+def test_parse_gaming_list_does_not_import_ips_as_domains() -> None:
+    addresses, hosts = appprofile.parse_gaming_list(
+        "battle.net\n8.8.8.8/32\n10.0.0.1\n0.0.0.0/0\nhttps://www.example.org/page\n",
+    )
+    assert addresses == ["8.8.8.8/32"]
+    assert hosts == ["battle.net", "www.example.org"]
+
+
 def test_profile_survives_save_and_load(lists_dir: Path) -> None:
     original = build_profile("Моя игра", endpoints(), exe=r"D:\Games\game.exe")
 
@@ -220,3 +257,23 @@ def test_missing_directory_gives_nothing(lists_dir: Path) -> None:
 )
 def test_names_are_made_safe_for_filenames(raw: str, expected: str) -> None:
     assert safe_name(raw) == expected
+
+
+def test_updated_game_list_preserves_local_choices(lists_dir, monkeypatch) -> None:
+    original = appprofile.ensure_gaming_profile("Roblox")
+    filename = appprofile.GAMING_LISTS["Roblox"]
+    removed = original.domains.pop(0)
+    original.domains.append("my-game.example")
+    original.exe = r"D:\MyGame.exe"
+    appprofile.delete(original.name)
+    original.name = "Мой Roblox"
+    appprofile.save(original)
+    monkeypatch.setattr(appprofile, "_game_cache", lambda: {
+        "games": {filename: f"{removed}\nnew-game.example\n9.9.9.9"},
+    })
+
+    updated, *_ = appprofile.load_all()
+    assert updated.name == original.name and updated.exe == original.exe
+    assert updated.domains == ["new-game.example", "my-game.example"]
+    assert updated.addresses == ["9.9.9.9/32"]
+    assert removed not in updated.domains

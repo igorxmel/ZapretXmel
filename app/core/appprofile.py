@@ -32,15 +32,20 @@ import os
 import re
 import socket
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from ipaddress import IPv4Network, ip_network
 from pathlib import Path
+from threading import Lock, Thread
+from time import time
 
 import psutil
+import requests
 
-from app.core import paths, zapret2
+from app.core import gamefilter, lists, paths, zapret2
 from app.core.batfile import Section, StrategySpec
 
 log = logging.getLogger(__name__)
@@ -53,6 +58,13 @@ _IGNORED_PREFIXES = ("127.", "0.", "169.254.", "224.", "239.", "255.")
 ANY_PROTOCOL_FLAG = "--dpi-desync-any-protocol"
 
 PROFILE_SUFFIX = ".json"
+STEAM_PROFILE_NAME = "Steam · игровые подключения"
+GAMING_LISTS = {
+    "Epic Games и Fortnite": "EpicGames_Fortnite.txt",
+    "Riot Games и Valorant": "RiotGames_Valorant.txt",
+    "Battle.net": "BattleNet.txt",
+    "Roblox": "Roblox.txt",
+}
 _SAFE_NAME_RE = re.compile(r"[^\w .()\-]+", re.UNICODE)
 
 
@@ -97,14 +109,21 @@ class Profile:
     # закрылось. По умолчанию выключено: профиль — это ещё один экземпляр
     # winws, и включаться он должен осознанно.
     auto_start: bool = False
+    gaming_list: bool = False
+    domains: list[str] = field(default_factory=list)
+    gaming_baseline: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def is_empty(self) -> bool:
+        if self.gaming_list:
+            return not (self.addresses or self.domains)
         return not (self.addresses and (self.tcp_ports or self.udp_ports))
 
     @property
     def summary(self) -> str:
         parts = [f"адресов {len(self.addresses)}"]
+        if self.domains:
+            parts.append(f"доменов {len(self.domains)}")
         if self.tcp_ports:
             parts.append(f"TCP-портов {len(self.tcp_ports)}")
         if self.udp_ports:
@@ -354,10 +373,12 @@ def profile_file(name: str) -> Path:
     return profiles_dir() / f"{safe_name(name)}{PROFILE_SUFFIX}"
 
 
-def save(profile: Profile) -> Path:
+def save(profile: Profile, *, exclusive: bool = False) -> Path:
     profiles_dir().mkdir(parents=True, exist_ok=True)
     path = profile_file(profile.name)
-    path.write_text(json.dumps(asdict(profile), indent=2, ensure_ascii=False), encoding="utf-8")
+    content = json.dumps(asdict(profile), indent=2, ensure_ascii=False)
+    with path.open("x" if exclusive else "w", encoding="utf-8") as handle:
+        handle.write(content)
     log.info("Профиль приложения сохранён: %s", path.name)
     return path
 
@@ -369,14 +390,190 @@ def load_all() -> list[Profile]:
 
     found: list[Profile] = []
     known = set(Profile.__dataclass_fields__)
+    gaming_cache = _game_cache()
     for path in sorted(directory.glob(f"*{PROFILE_SUFFIX}")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
         if isinstance(data, dict):
-            found.append(Profile(**{k: v for k, v in data.items() if k in known}))
+            profile = Profile(**{k: v for k, v in data.items() if k in known})
+            _resolve_gaming_profile(profile, gaming_cache)
+            found.append(profile)
     return found
+
+
+def ensure_steam_profile() -> Profile:
+    """Создаёт профиль игровых подключений Valve или открывает уже сохранённый."""
+    for profile in load_all():
+        if profile.name.casefold() == STEAM_PROFILE_NAME.casefold():
+            return profile
+
+    snapshot = paths.assets_dir() / "steam-ipv4.txt"
+    addresses = [line for line in snapshot.read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#")]
+    if not addresses or any(not IPv4Network(address).is_global for address in addresses):
+        raise ValueError("В профиле Steam отсутствует корректный список адресов Valve.")
+
+    # Удалённые порты клиента и Steamworks из справки Valve.
+    # https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB
+    profile = Profile(
+        name=STEAM_PROFILE_NAME,
+        created_at=datetime.now().isoformat(timespec="seconds"),
+        tcp_ports=list(range(27015, 27051)),
+        udp_ports=[3478, 4379, 4380, *range(27000, 27251)],
+        addresses=addresses,
+    )
+    save(profile, exclusive=True)
+    return profile
+
+
+def parse_gaming_list(text: str) -> tuple[list[str], list[str]]:
+    """В файлах из games/ домены и IP могут идти вперемешку."""
+    addresses, _ = lists.parse_import(text, "ip")
+    domains, _ = lists.parse_import(text, "domain")
+    networks = [ip_network(address, strict=False) for address in addresses]
+    public = [
+        str(network) for network in networks
+        if network.prefixlen and network.network_address.is_global and not network.is_multicast
+    ]
+    hosts = [domain for domain in domains if "." in domain and not lists.is_valid_ip(domain)]
+    return list(dict.fromkeys(public)), hosts
+
+
+_GAME_FEED = "https://raw.githubusercontent.com/medvedeff-true/ru-gaming-blocklist/main/games/"
+_GAME_REFRESH_SECONDS = 24 * 60 * 60
+_GAME_MAX_FILE = 512 * 1024
+_game_refresh_lock = Lock()
+_game_attempted_at = 0.0
+
+
+def _game_cache_path() -> Path:
+    return paths.data_dir() / "gaming-lists.json"
+
+
+def _game_cache() -> dict:
+    try:
+        data = json.loads(_game_cache_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _game_entries(text: str) -> dict[str, list[str]]:
+    addresses, domains = parse_gaming_list(text)
+    if not addresses and not domains:
+        raise ValueError("В игровом списке нет корректных доменов или адресов.")
+    return {"addresses": addresses, "domains": domains}
+
+
+def _cached_game(cache: dict, filename: str) -> dict[str, list[str]] | None:
+    records = cache.get("games")
+    entries = records.get(filename) if isinstance(records, dict) else None
+    if isinstance(entries, str):
+        try:
+            return _game_entries(entries)
+        except ValueError:
+            pass
+    return None
+
+
+def _bundled_game(filename: str) -> dict[str, list[str]]:
+    path = paths.assets_dir() / "gaming" / filename
+    return _game_entries(path.read_text(encoding="utf-8-sig"))
+
+
+def _resolve_gaming_profile(profile: Profile, cache: dict) -> None:
+    if not profile.gaming_list:
+        return
+    filename = next((filename for name, filename in GAMING_LISTS.items()
+                     if profile.name.casefold() == f"{name} · игровой список".casefold()
+                     or profile.gaming_baseline.get("source") == [filename]), None)
+    if filename is None or (latest := _cached_game(cache, filename)) is None:
+        return
+    try:
+        baseline = profile.gaming_baseline or _bundled_game(filename)
+    except (OSError, ValueError):
+        return
+    # Сохраняем добавления и исключения из редактора поверх свежего списка.
+    for field_name in ("addresses", "domains"):
+        previous = set(baseline.get(field_name, []))
+        current = getattr(profile, field_name)
+        removed = previous.difference(current)
+        added = (value for value in current if value not in previous)
+        updated = (value for value in latest[field_name] if value not in removed)
+        setattr(profile, field_name, list(dict.fromkeys([*updated, *added])))
+    profile.gaming_baseline = {**latest, "source": [filename]}
+
+
+def refresh_gaming_lists() -> None:
+    """Обновляет всю копию списка, только когда получены все корректные файлы."""
+    with _game_refresh_lock:
+        current = _game_cache()
+        stamp = current.get("checked_at")
+        if isinstance(stamp, (int, float)) and 0 <= time() - stamp < _GAME_REFRESH_SECONDS:
+            return
+        records = {}
+        for filename in GAMING_LISTS.values():
+            with requests.get(_GAME_FEED + filename, stream=True, timeout=(3, 5),
+                              allow_redirects=False) as response:
+                response.raise_for_status()
+                if response.status_code != 200:
+                    raise ValueError("Сервер не вернул игровой список.")
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=16 * 1024):
+                    data.extend(chunk)
+                    if len(data) > _GAME_MAX_FILE:
+                        raise ValueError("Игровой список слишком большой.")
+            text = data.decode("utf-8-sig")
+            entries = _game_entries(text)
+            records[filename] = "\n".join([*entries["addresses"], *entries["domains"]])
+        cache = _game_cache_path()
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"checked_at": time(), "games": records}).encode("utf-8")
+        with tempfile.NamedTemporaryFile(dir=cache.parent, delete=False) as handle:
+            pending = Path(handle.name)
+        try:
+            pending.write_bytes(payload)
+            pending.replace(cache)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def schedule_gaming_refresh() -> None:
+    global _game_attempted_at
+    if time() - _game_attempted_at < _GAME_REFRESH_SECONDS:
+        return
+    _game_attempted_at = time()
+
+    def refresh() -> None:
+        try:
+            refresh_gaming_lists()
+        except (OSError, ValueError, requests.RequestException) as error:
+            log.info("Игровые списки пока не обновились: %s", error)
+
+    Thread(target=refresh, name="gaming-lists", daemon=True).start()
+
+
+def ensure_gaming_profile(name: str) -> Profile:
+    if name == STEAM_PROFILE_NAME:
+        return ensure_steam_profile()
+    if name not in GAMING_LISTS:
+        raise ValueError("Готовый игровой профиль не найден.")
+    profile_name = f"{name} · игровой список"
+    for profile in load_all():
+        if profile.name.casefold() == profile_name.casefold():
+            return profile
+
+    filename = GAMING_LISTS[name]
+    entries = _cached_game(_game_cache(), filename) or _bundled_game(filename)
+    profile = Profile(
+        name=profile_name, created_at=datetime.now().isoformat(timespec="seconds"),
+        addresses=list(entries["addresses"]), gaming_list=True, domains=list(entries["domains"]),
+        gaming_baseline={**entries, "source": [filename]},
+    )
+    save(profile, exclusive=True)
+    return profile
 
 
 def delete(name: str) -> None:
@@ -421,17 +618,42 @@ def desync_args(section: Section) -> list[str]:
     ]
 
 
-def _zapret2_profile(profile: Profile, spec: StrategySpec) -> list[str]:
-    if profile.is_empty:
-        raise ValueError("Укажите адреса и порты профиля приложения.")
+def _profile_rules(profile: Profile) -> list[tuple[str, str, str]]:
+    """Протокол, порты и ограничение области действия каждой секции."""
+    rules = []
+    if profile.gaming_list and profile.domains:
+        hostlist = paths.core_lists() / f"hostlist-{safe_name(profile.name)}-app.txt"
+        hostlist.parent.mkdir(parents=True, exist_ok=True)
+        hostlist.write_text("\n".join(profile.domains) + "\n", encoding="utf-8")
+        rules.extend((proto, ports, f"--hostlist={hostlist}")
+                     for proto, ports in (("tcp", "80,443"), ("udp", "443")))
+    if profile.addresses:
+        ipset = write_ipset(profile)
+        for proto, numbers in (("tcp", profile.tcp_ports), ("udp", profile.udp_ports)):
+            ports = gamefilter.DEFAULT_RANGE if profile.gaming_list else ",".join(map(str, numbers))
+            if ports:
+                rules.append((proto, ports, f"--ipset={ipset}"))
+    return rules
+
+
+def _web_template(sections: Iterable[Section], protocol: str) -> Section | None:
+    """Берёт обычное веб-правило выбранной стратегии для доменного списка."""
+    return next((section for section in sections
+                 if any(arg.startswith(f"--filter-{protocol}=") for arg in section.args)
+                 and any(arg.startswith("--hostlist=") and arg.endswith("list-general.txt")
+                         for arg in section.args)), None)
+
+
+def _zapret2_profile(
+    profile_rules: list[tuple[str, str, str]], spec: StrategySpec,
+) -> list[str]:
     sections = zapret2.resolve_sections(spec.sections)
     global_args = [arg for arg in zapret2.launch_args(spec)
                    if not arg.startswith("--wf-") or arg.startswith("--wf-tcp-empty=")]
-    ipset = ipset_file(profile)
     rules: list[list[str]] = []
-    for protocol, ports in (("tcp", profile.tcp_ports), ("udp", profile.udp_ports)):
-        if not ports:
-            continue
+    out_ports: dict[str, list[str]] = {}
+    in_ports: dict[str, list[str]] = {}
+    for protocol, ports, scope in profile_rules:
         name = f"--name=GameFilter {protocol.upper()}"
         candidates = [
             (original, section) for original, section in zip(spec.sections, sections, strict=True)
@@ -439,9 +661,13 @@ def _zapret2_profile(profile: Profile, spec: StrategySpec) -> list[str]:
             and any(arg.startswith(f"--filter-{protocol}=") for arg in section.args)
             and any(arg.startswith("--lua-desync=") for arg in section.args)
         ]
-        selected = next(
-            (section for original, section in candidates if name in original.args), None,
-        )
+        selected = None
+        if scope.startswith("--hostlist="):
+            selected = _web_template((section for _, section in candidates), protocol)
+        if selected is None:
+            selected = next(
+                (section for original, section in candidates if name in original.args), None,
+            )
         if selected is None:
             selected = next(
                 (section for _, section in reversed(candidates)
@@ -452,59 +678,48 @@ def _zapret2_profile(profile: Profile, spec: StrategySpec) -> list[str]:
         if selected is None:
             raise ValueError(f"В стратегии «{spec.name}» нет общего правила {protocol.upper()}.")
 
-        port_list = ",".join(map(str, ports))
         actions = zapret2.action_args(selected)
-        global_args.append(f"--wf-{protocol}-out={port_list}")
+        out_ports.setdefault(protocol, []).append(ports)
         if any(arg.startswith("--in-range=") and arg != "--in-range=x" for arg in actions):
-            global_args.append(f"--wf-{protocol}-in={port_list}")
-        rules.append([f"--filter-{protocol}={port_list}", f"--ipset={ipset}", *actions])
+            in_ports.setdefault(protocol, []).append(ports)
+        rules.append([f"--filter-{protocol}={ports}", scope, *actions])
 
-    if not rules:
-        raise ValueError("У профиля нет портов для запуска.")
-    write_ipset(profile)
-    argv = global_args
+    for protocol, ports in out_ports.items():
+        global_args.append(f"--wf-{protocol}-out={','.join(ports)}")
+        if protocol in in_ports:
+            global_args.append(f"--wf-{protocol}-in={','.join(in_ports[protocol])}")
+    return _join_profile_rules(global_args, rules)
+
+
+def _join_profile_rules(global_args: list[str], rules: list[list[str]]) -> list[str]:
     for index, rule in enumerate(rules):
         if index:
-            argv.append("--new")
-        argv.extend(rule)
-    return argv
+            global_args.append("--new")
+        global_args.extend(rule)
+    return global_args
 
 
 def to_argv(profile: Profile, spec: StrategySpec) -> list[str]:
     """Собирает командную строку для отдельного экземпляра winws."""
+    if profile.is_empty:
+        raise ValueError("Укажите область действия и порты профиля приложения.")
+    profile_rules = _profile_rules(profile)
     if spec.engine == "winws2.exe":
-        return _zapret2_profile(profile, spec)
+        return _zapret2_profile(profile_rules, spec)
     template = pick_template(spec)
     if template is None:
         raise ValueError(f"в стратегии «{spec.name}» нет ни одной секции")
 
-    ports = write_ipset(profile)
-    settings = desync_args(template)
-
-    argv: list[str] = []
-    if profile.tcp_ports:
-        argv.append("--wf-tcp=" + ",".join(str(port) for port in profile.tcp_ports))
-    if profile.udp_ports:
-        argv.append("--wf-udp=" + ",".join(str(port) for port in profile.udp_ports))
-
-    first = True
-    if profile.tcp_ports:
-        argv += [
-            "--filter-tcp=" + ",".join(str(port) for port in profile.tcp_ports),
-            f"--ipset={ports}",
-            *settings,
-        ]
-        first = False
-    if profile.udp_ports:
-        if not first:
-            argv.append("--new")
-        argv += [
-            "--filter-udp=" + ",".join(str(port) for port in profile.udp_ports),
-            f"--ipset={ports}",
-            *settings,
-        ]
-
-    return argv
+    rules = []
+    out_ports: dict[str, list[str]] = {}
+    for protocol, ports, scope in profile_rules:
+        selected = template
+        if scope.startswith("--hostlist="):
+            selected = _web_template(spec.sections, protocol) or template
+        out_ports.setdefault(protocol, []).append(ports)
+        rules.append([f"--filter-{protocol}={ports}", scope, *desync_args(selected)])
+    argv = [f"--wf-{protocol}={','.join(ports)}" for protocol, ports in out_ports.items()]
+    return _join_profile_rules(argv, rules)
 
 
 def as_spec(profile: Profile, spec: StrategySpec) -> StrategySpec:

@@ -14,8 +14,13 @@
 from __future__ import annotations
 
 import filecmp
+import logging
+import os
 import shutil
+import stat
 import sys
+import tempfile
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
@@ -194,9 +199,108 @@ def core_dir() -> Path:
     return install_root() / "core"
 
 
+def uses_protected_core() -> bool:
+    return (
+        is_installed()
+        and (app_root() / "protected-core.ini").is_file()
+        and not location_file().exists()
+    )
+
+
+_user_data: Path | None = None
+
+log = logging.getLogger(__name__)
+_LEGACY_USER_FILES = (
+    "config.json",
+    "ai-history.json",
+    "secrets.json",
+    "strategy-check.json",
+    "stability.json",
+    "stability-winws2.json",
+    "autopick-unfinished.json",
+    "autopick-progress-winws2.json",
+)
+_LEGACY_USER_FOLDERS = {
+    "profiles": "*.json",
+    "history": "*.json",
+    "logs": "app.log*",
+    "bundles": "*.zip",
+}
+_USER_DATA_MIGRATED = ".legacy-user-data-v1"
+
+
+def _legacy_entry(path: Path, check: Callable[[int], bool]) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return check(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _copy_legacy_file(source: Path, target: Path) -> None:
+    if target.exists() or not _legacy_entry(source, stat.S_ISREG):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as pending:
+        temporary = Path(pending.name)
+    try:
+        shutil.copyfile(source, temporary)
+        # На Windows rename публикует целый файл и не заменяет существующий.
+        temporary.rename(target)
+    except FileExistsError:
+        pass
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _migrate_user_data(old: Path, local: Path) -> None:
+    marker = local / _USER_DATA_MIGRATED
+    if marker.is_file():
+        return
+    copied = True
+
+    def copy(relative: Path) -> None:
+        nonlocal copied
+        try:
+            _copy_legacy_file(old / relative, local / relative)
+        except OSError:
+            copied = False
+            log.warning("Не удалось скопировать пользовательский файл: %s", relative)
+
+    try:
+        if _legacy_entry(old, stat.S_ISDIR):
+            for name in _LEGACY_USER_FILES:
+                copy(Path(name))
+            for folder, pattern in _LEGACY_USER_FOLDERS.items():
+                directory = old / folder
+                if _legacy_entry(directory, stat.S_ISDIR):
+                    for entry in directory.iterdir():
+                        if entry.match(pattern):
+                            copy(Path(folder) / entry.name)
+        if copied:
+            marker.touch()
+    except OSError:
+        log.warning("Перенос пользовательских данных продолжится при следующем запуске")
+
+
+def use_user_data() -> None:
+    """Вызывается только при старте обычного GUI, после проверки доступности службы."""
+    global _user_data
+    root = os.environ.get("LOCALAPPDATA")
+    if not root or not Path(root).is_absolute():
+        raise OSError("Не найден локальный каталог данных Windows.")
+    local = Path(root) / "ZapretXmel" / "data"
+    local.mkdir(parents=True, exist_ok=True)
+    _migrate_user_data(install_root() / "data", local)
+    _user_data = local
+    data_dir.cache_clear()
+    assets_dir.cache_clear()
+
 @cache
 def data_dir() -> Path:
-    return install_root() / "data"
+    return _user_data if _user_data is not None else install_root() / "data"
 
 
 def config_file() -> Path:
@@ -209,6 +313,8 @@ def logs_dir() -> Path:
 
 def backups_dir() -> Path:
     """Бэкапы ядра для отката обновления."""
+    if uses_protected_core():
+        return app_root() / "data" / "backups"
     return data_dir() / "backups"
 
 
@@ -220,6 +326,12 @@ def history_dir() -> Path:
 def downloads_dir() -> Path:
     """Временные загрузки апдейтера."""
     return data_dir() / "downloads"
+
+
+def core_downloads_dir() -> Path:
+    if uses_protected_core():
+        return app_root() / "data" / "downloads"
+    return downloads_dir()
 
 
 def upstream_dir() -> Path:
@@ -256,5 +368,7 @@ def winws_exe(root: Path | None = None) -> Path:
 
 def ensure_dirs() -> None:
     """Создаёт каталоги приложения. Ядро не трогаем — им занимается апдейтер."""
-    for path in (data_dir(), logs_dir(), backups_dir(), history_dir(), downloads_dir()):
+    for path in (data_dir(), logs_dir(), history_dir(), downloads_dir()):
         path.mkdir(parents=True, exist_ok=True)
+    if _user_data is None:
+        backups_dir().mkdir(parents=True, exist_ok=True)

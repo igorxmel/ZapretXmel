@@ -244,7 +244,7 @@ class DashboardView(QWidget):
         card = Card("Быстрые действия")
         body = card.body()
 
-        self._panel = QuickPanel(self.controller)
+        self._panel = QuickPanel(self.controller, show_youtube_ws=True)
         body.addWidget(self._panel)
 
         body.addWidget(Divider())
@@ -281,6 +281,10 @@ class DashboardView(QWidget):
         self._pill_service.set_state(
             f"служба: {service.LABELS.get(status.service_state, status.service_state)}",
             COLORS["success"] if running else COLORS["text_muted"],
+        )
+        self._pill_service.setToolTip(
+            "Статус ядра получен через фоновую службу ZapretXmel"
+            if status.service_via_helper else ""
         )
         self._pill_process.set_state(
             f"winws: {status.winws_count}",

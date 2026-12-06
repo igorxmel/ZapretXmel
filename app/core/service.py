@@ -12,6 +12,7 @@ import ctypes
 import logging
 import subprocess
 import winreg
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from functools import lru_cache
@@ -106,6 +107,10 @@ class _ServiceStatus(ctypes.Structure):
     )]
 
 
+class _ServiceStatusProcess(_ServiceStatus):
+    _fields_ = [("pid", wintypes.DWORD), ("flags", wintypes.DWORD)]  # noqa: RUF012
+
+
 _NATIVE_STATES: dict[int, State] = {
     1: "stopped",
     2: "start_pending",
@@ -126,34 +131,61 @@ def _scm_api():
     api.OpenServiceW.restype = wintypes.HANDLE
     api.QueryServiceStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ServiceStatus)]
     api.QueryServiceStatus.restype = wintypes.BOOL
+    api.QueryServiceStatusEx.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(_ServiceStatusProcess),
+        wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    ]
+    api.QueryServiceStatusEx.restype = wintypes.BOOL
     api.CloseServiceHandle.argtypes = [wintypes.HANDLE]
     api.CloseServiceHandle.restype = wintypes.BOOL
     return api
 
 
-def _query_native(name: str) -> State | None:
+@contextmanager
+def _status_handle(name: str):
     try:
         api = _scm_api()
     except (OSError, AttributeError):
-        return None
+        yield None, None, None
+        return
     manager = api.OpenSCManagerW(None, None, _SC_MANAGER_CONNECT)
     if not manager:
-        return None
+        yield None, None, None
+        return
     try:
         handle = api.OpenServiceW(manager, name, _SERVICE_QUERY_STATUS)
-        if not handle:
-            if ctypes.get_last_error() == _ERROR_SERVICE_DOES_NOT_EXIST:
-                return "not_installed"
-            return None
+        error = None if handle else ctypes.get_last_error()
         try:
-            status = _ServiceStatus()
-            if api.QueryServiceStatus(handle, ctypes.byref(status)):
-                return _NATIVE_STATES.get(status.state, "unknown")
-            return None
+            yield api, handle, error
         finally:
-            api.CloseServiceHandle(handle)
+            if handle:
+                api.CloseServiceHandle(handle)
     finally:
         api.CloseServiceHandle(manager)
+
+
+def _query_native(name: str) -> State | None:
+    with _status_handle(name) as (api, handle, error):
+        if not handle:
+            return "not_installed" if error == _ERROR_SERVICE_DOES_NOT_EXIST else None
+        status = _ServiceStatus()
+        if api.QueryServiceStatus(handle, ctypes.byref(status)):
+            return _NATIVE_STATES.get(status.state, "unknown")
+    return None
+
+
+def running_pid(name: str) -> int | None:
+    """PID службы, которую SCM сейчас считает работающей."""
+    with _status_handle(name) as (api, handle, _):
+        if not handle:
+            return None
+        status = _ServiceStatusProcess()
+        needed = wintypes.DWORD()
+        if api.QueryServiceStatusEx(
+            handle, 0, ctypes.byref(status), ctypes.sizeof(status), ctypes.byref(needed)
+        ) and _NATIVE_STATES.get(status.state) == "running":
+            return status.pid or None
+    return None
 
 
 def query_state(name: str = SERVICE_NAME) -> State:
@@ -287,6 +319,20 @@ def remove(name: str = SERVICE_NAME) -> None:
         raise ServiceError(f"не удалось удалить службу: {result.output.strip()}")
 
 
+def _status_helper() -> Path | None:
+    try:
+        system = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemDirectoryW
+        system.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+        system.restype = wintypes.UINT
+        folder = ctypes.create_unicode_buffer(32768)
+        size = system(folder, len(folder))
+    except (OSError, AttributeError):
+        return None
+    if 0 < size < len(folder):
+        return Path(folder.value) / "ZapretXmelStatusService.exe"
+    return None
+
+
 def install(spec: StrategySpec, exe: Path | None = None, autostart: bool = True) -> None:
     """Пересоздаёт службу с командной строкой выбранной стратегии.
 
@@ -332,6 +378,16 @@ def install(spec: StrategySpec, exe: Path | None = None, autostart: bool = True)
 
     _run(["sc", "description", SERVICE_NAME, DESCRIPTION])
     _write_strategy_marker(spec.name)
+    if paths.uses_protected_core():
+        helper = _status_helper()
+        if helper is not None and helper.is_file():
+            try:
+                approval = _run([str(helper), "--approve-core"], timeout=10)
+                if not approval.ok:
+                    log.info("Стратегия обслуживается из административного режима: %s",
+                             approval.output.strip())
+            except ServiceError:
+                log.warning("Не удалось проверить защищённую конфигурацию ядра", exc_info=True)
     start()
     log.info("Служба установлена со стратегией %s", spec.name)
 

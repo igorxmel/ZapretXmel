@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
+from tempfile import NamedTemporaryFile
 
 from app.core import paths
 
@@ -261,29 +262,73 @@ def _absolutize(token: Token, root: Path) -> str:
     return f"{flag}={resolved}" if sep else resolved
 
 
+_YOUTUBE_WS_RE = re.compile(r"%youtubews(?:options|profile)%", re.IGNORECASE)
+_YOUTUBE_WS_MODE_RE = re.compile(
+    r'^call :youtube_ws_mode ([a-z0-9-]+)(?: "([^"]*)")?(?: "([^"]*)")?$',
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _youtube_ws_file(root: Path) -> Path:
+    return root / "utils" / "youtube_ws.enabled"
+
+
+def _youtube_ws_modes(service: str) -> dict[str, tuple[str, str]]:
+    return {
+        name.lower(): (action, option)
+        for name, action, option in _YOUTUBE_WS_MODE_RE.findall(service)
+    }
+
+
+def _youtube_ws_mode(root: Path, service: str) -> str:
+    try:
+        settings = read_bat(_youtube_ws_file(root))
+    except FileNotFoundError:
+        match = re.search(r'set "YoutubeWSRequestedMode=([a-z0-9-]+)"', service, re.IGNORECASE)
+    else:
+        match = re.search(r"^mode=([a-z][a-z0-9-]*)\r?$", settings, re.IGNORECASE | re.MULTILINE)
+    return match[1].lower() if match else "disabled"
+
+
+def youtube_ws_settings(path: Path) -> tuple[str, tuple[str, ...]]:
+    """Текущий режим и варианты из Flowseal для запускаемой команды стратегии."""
+    lines = _join_continuations(read_bat(path))
+    command = next((line for line in lines if _engine_command(line)), "")
+    if not _YOUTUBE_WS_RE.search(command) or not any(
+        token.text.lower().endswith("winws2.exe") for token in _tokenize(command)
+    ):
+        return "", ()
+    root = path.parent
+    service = read_bat(root / "service.bat").replace("\r\n", "\n")
+    modes = _youtube_ws_modes(service)
+    mode = _youtube_ws_mode(root, service)
+    return (mode if mode in modes else "disabled", tuple(modes))
+
+
+def save_youtube_ws_mode(path: Path, mode: str) -> None:
+    """Сохраняет выбор в том же файле, который читает service.bat."""
+    if mode not in youtube_ws_settings(path)[1]:
+        raise ValueError("Режим недоступен для этой стратегии.")
+    target = _youtube_ws_file(path.parent)
+    target.parent.mkdir(exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=target.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(f"mode={mode}\r\n".encode("ascii"))
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def _youtube_ws_vars(root: Path, command: str) -> dict[str, str]:
-    if not re.search(r"%youtubews(?:options|profile)%", command, re.IGNORECASE):
+    if not _YOUTUBE_WS_RE.search(command):
         return {}
 
     service = read_bat(root / "service.bat").replace("\r\n", "\n")
-    settings = root / "utils" / "youtube_ws.enabled"
-    if settings.is_file():
-        match = re.search(
-            r"^mode=([a-z][a-z0-9-]*)\r?$", read_bat(settings), re.IGNORECASE | re.MULTILINE,
-        )
-        mode = match[1].lower() if match else "disabled"
-    else:
-        match = re.search(r'set "YoutubeWSRequestedMode=([a-z0-9-]+)"', service, re.IGNORECASE)
-        mode = match[1].lower() if match else "disabled"
-
-    modes = re.findall(
-        r'^call :youtube_ws_mode ([a-z0-9-]+)(?: "([^"]*)")?(?: "([^"]*)")?$',
-        service, re.IGNORECASE | re.MULTILINE,
-    )
-    actions, extra = next(
-        ((action, option) for name, action, option in modes if name.lower() == mode),
-        ("", ""),
-    )
+    mode = _youtube_ws_mode(root, service)
+    actions, extra = _youtube_ws_modes(service).get(mode, ("", ""))
     if not actions:
         return {}
 

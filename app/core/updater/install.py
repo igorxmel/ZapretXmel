@@ -165,7 +165,7 @@ def list_backups() -> list[Backup]:
 
 
 def prepare_core(archive_path: Path, progress: Progress | None = None) -> Path:
-    bundle = extract(archive_path, paths.downloads_dir() / "staging", progress)
+    bundle = extract(archive_path, paths.core_downloads_dir() / "staging", progress)
     validate_bundle(bundle)
     return bundle
 
@@ -187,7 +187,7 @@ def install_prepared_core(
     bundle: Path, progress: Progress | None = None, keep_backups: int = 3,
 ) -> str:
     core = paths.core_dir()
-    staging_root = paths.downloads_dir() / "staging"
+    staging_root = paths.core_downloads_dir() / "staging"
     new_version = coreinfo.read_version(bundle)
     carry_over_user_files(core, bundle, progress)
     lists.ensure_user_lists(bundle / "lists")
@@ -235,7 +235,7 @@ def rollback(backup: Backup | None = None, progress: Progress | None = None) -> 
 
     carry_over_user_files(core, target.path, progress)
 
-    discarded = paths.downloads_dir() / "discarded"
+    discarded = paths.core_downloads_dir() / "discarded"
     discarded.parent.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(discarded, ignore_errors=True)
     if core.exists():

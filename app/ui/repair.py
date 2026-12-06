@@ -48,6 +48,8 @@ class RepairFlow(QObject):
     def refusal(self) -> str:
         """Почему начать нельзя. Пусто — можно."""
         status = self.controller.status
+        if getattr(self.controller, "managed_service", False):
+            return "Для починки запустите ZapretXmel от имени администратора"
         if self.running:
             return "Починка уже идёт"
         if self.controller.picking:

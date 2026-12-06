@@ -62,6 +62,33 @@ def _choose(panel: QuickPanel, name: str) -> None:
     panel._strategy_box.setCurrentIndex(panel._strategy_box.findData(name))
 
 
+def test_youtube_mode_is_available_only_on_the_compatible_overview(
+    panel: QuickPanel, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller = panel.controller
+    mode_status = Status(core_present=True, youtube_ws_modes=("disabled", "ws-disorder"),
+                         youtube_ws_mode="ws-disorder")
+    controller.status = mode_status
+    saved = []
+
+    def set_mode(mode: str) -> None:
+        saved.append(mode)
+        mode_status.youtube_ws_mode = mode
+
+    monkeypatch.setattr(controller, "set_youtube_ws_mode", set_mode)
+    overview = QuickPanel(controller, show_youtube_ws=True)
+    assert panel._youtube_ws_row is None
+    assert overview._youtube_ws_row.isHidden()
+    overview.apply_status(mode_status)
+    assert not overview._youtube_ws_row.isHidden()
+    assert overview._youtube_ws.currentText() == "Стандартный"
+    overview._youtube_ws.activated.emit(0)
+    assert saved == ["disabled"]
+    assert overview._youtube_ws.currentText() == "Без доп. режима"
+    overview.apply_status(OFF)
+    assert overview._youtube_ws_row.isHidden()
+
+
 # --- выбрана, но не работает ------------------------------------------------
 
 

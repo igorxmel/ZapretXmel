@@ -222,6 +222,7 @@ class Tray(QSystemTrayIcon):
 
     show_requested = pyqtSignal()
     quit_requested = pyqtSignal()
+    elevate_requested = pyqtSignal()
 
     def __init__(self, controller: Controller, parent: QWidget | None = None):
         super().__init__(parent)
@@ -282,6 +283,11 @@ class Tray(QSystemTrayIcon):
         self._show_action = QAction("Открыть окно", menu)
         self._show_action.triggered.connect(self.show_requested.emit)
         menu.addAction(self._show_action)
+
+        if controller.managed_service:
+            elevate_action = QAction("Запустить от имени администратора", menu)
+            elevate_action.triggered.connect(self.elevate_requested.emit)
+            menu.addAction(elevate_action)
 
         quit_action = QAction("Выход", menu)
         quit_action.triggered.connect(self.quit_requested.emit)

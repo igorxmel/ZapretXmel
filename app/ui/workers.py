@@ -63,12 +63,14 @@ class AutoPickWorker(QThread):
         stop_when=None,
         done: list[StrategyScore] | None = None,
         on_checkpoint=None,
+        tune: bool = False,
     ):
         super().__init__()
         self._specs = specs
         self._stop_when = stop_when
         self._done = done or []
         self._on_checkpoint = on_checkpoint
+        self._tune = tune
         self._chosen = chosen or []
         self._dpi_targets = dpi_targets or []
         self._picker = AutoPicker(mode=mode, timeout=timeout, parallel=parallel)
@@ -88,6 +90,7 @@ class AutoPickWorker(QThread):
                 stop_when=self._stop_when,
                 done=self._done,
                 on_checkpoint=self._on_checkpoint,
+                tune=self._tune,
             )
             self.done.emit(report)
         except Exception as error:  # noqa: BLE001 — показать причину, а не молча упасть

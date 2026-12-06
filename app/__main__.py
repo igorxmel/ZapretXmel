@@ -19,7 +19,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
 from app import logging_setup, smoke
-from app.core import autostart, elevation, location, paths, singleton, ui_packages
+from app.core import autostart, elevation, location, paths, singleton, status_client, ui_packages
 from app.core.config import Settings
 from app.core.updater import selfupdate
 from app.ui import dialogs, fonts, motion, polish, theme
@@ -35,19 +35,20 @@ log = logging.getLogger(__name__)
 APP_ID = "ZapretXmel"
 
 
-def ensure_admin(app: QApplication, skip: bool = False) -> bool:
+def ensure_admin(skip: bool = False) -> bool:
     """Возвращает True, если можно продолжать работу в текущем процессе."""
     if elevation.is_admin():
         return True
 
     if skip:
-        log.warning("Запуск без прав администратора: управление обходом будет недоступно")
+        log.info("Запуск без прав администратора: управление обходом будет недоступно")
         return True
 
     if elevation.relaunch_as_admin():
         log.info("Перезапуск с правами администратора")
         return False
 
+    app = QApplication(sys.argv)
     dialogs.tell(
         None,
         "Нужны права администратора",
@@ -318,9 +319,24 @@ def main() -> int:
          if arg == "--preview-shell" or arg.startswith("--preview-shell=")),
         None,
     )
+    checking = smoke.requested()
+    uninstalling = UNINSTALL_FLAG in sys.argv
+    skip_elevation = not uninstalling and (
+        "--no-elevate" in sys.argv or checking or preview is not None
+    )
+    managed_service = (
+        not uninstalling and not skip_elevation and not elevation.is_admin()
+        and status_client.ready_for_user_interface()
+    )
+    if managed_service and paths.uses_protected_core():
+        try:
+            paths.use_user_data()
+        except OSError:
+            managed_service = False
+    if not ensure_admin(skip=skip_elevation or managed_service):
+        return 0
     paths.ensure_dirs()
     logging_setup.setup()
-    checking = smoke.requested()
     if checking:
         smoke.install_crash_exit()
     else:
@@ -331,16 +347,11 @@ def main() -> int:
     # Файл прошлой версии удаляется здесь: пока программа работала,
     # сделать это было нельзя. По той же причине здесь убирается и то, что
     # осталось от прошлой папки после переезда на другой диск.
-    if UNINSTALL_FLAG in sys.argv:
+    if uninstalling:
         return uninstall_for_setup()
 
     selfupdate.cleanup()
     location.cleanup()
-
-    # Флаг для разработки: позволяет открыть интерфейс без запроса UAC.
-    # Управление обходом в таком режиме не работает — это ожидаемо.
-    # Проверка сборки идёт на машине, где права уже есть, и окно UAC ей не нужно.
-    skip_elevation = "--no-elevate" in sys.argv or checking or preview is not None
 
     set_app_identity()
 
@@ -365,9 +376,6 @@ def main() -> int:
     guard = WheelGuard(app)
     app.installEventFilter(guard)
 
-    if not ensure_admin(app, skip=skip_elevation):
-        return 0
-
     # Проверка повторного запуска идёт именно здесь, после решения вопроса о
     # правах: при перезапуске через UAC старый процесс ещё доживает свои
     # мгновения, и более ранняя проверка приняла бы его за чужой экземпляр.
@@ -385,7 +393,7 @@ def main() -> int:
 
     from app.ui.shell import MainWindow
 
-    window = MainWindow(settings)
+    window = MainWindow(settings, managed_service=managed_service)
     demo = next(
         (arg for arg in sys.argv[1:] if arg == "--web-ui-demo" or arg.startswith("--web-ui-demo=")),
         None,

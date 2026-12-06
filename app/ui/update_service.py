@@ -150,14 +150,20 @@ class UpdateService(QObject):
         if self.busy():
             return False
         if source == updates.SOURCE_APP:
+            if paths.uses_protected_core() and getattr(self._controller, "managed_service", False):
+                self._controller.require_core_admin()
+                return False
             if release is None or (
                 origin == "shell" and not github.is_newer(release.version, selfupdate.newest_here())
             ):
                 return False
             worker = AppUpdateWorker(release)
         elif source == updates.SOURCE_CORE:
+            if getattr(self._controller, "managed_service", False):
+                self._controller.require_core_admin()
+                return False
             paths.ensure_dirs()
-            worker = CoreUpdateWorker(release, paths.downloads_dir(), prepare_only=True)
+            worker = CoreUpdateWorker(release, paths.core_downloads_dir(), prepare_only=True)
             worker.prepared.connect(self._install_prepared_core)
         elif source == updates.SOURCE_PROXY:
             worker = TelegramInstallWorker()

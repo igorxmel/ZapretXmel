@@ -408,7 +408,7 @@ class WelcomeWindow(FramelessWindow):
         self._say(f"Скачиваю сборку {release.version}…")
         paths.ensure_dirs()
 
-        self._worker = CoreUpdateWorker(release, paths.downloads_dir())
+        self._worker = CoreUpdateWorker(release, paths.core_downloads_dir())
         self._worker.progress.connect(self._say)
         self._worker.done.connect(self._core_installed)
         self._worker.failed.connect(self._fail)

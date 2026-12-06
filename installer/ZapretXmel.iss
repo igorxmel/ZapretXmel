@@ -17,6 +17,7 @@
 
 #define AppName "ZapretXmel"
 #define AppExe "ZapretXmel.exe"
+#define StatusExe "ZapretXmelStatusService.exe"
 ; Тот же мьютекс, что занимает запущенная программа (app/core/singleton.py).
 #define AppMutex "Local\ZapretXmel.SingleInstance"
 
@@ -64,6 +65,13 @@ Type: filesandordirs; Name: "{app}\_internal"
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; SCM запускает бинарник из защищённого каталога Windows, даже если
+; пользователь выбрал для GUI другую папку.
+Source: "{#StatusHelper}"; DestDir: "{sys}"; DestName: "{#StatusExe}"; Flags: ignoreversion
+
+[INI]
+Filename: "{app}\protected-core.ini"; Section: "Layout"; Key: "Core"; String: "protected"; Check: UsesProtectedCore; Flags: uninsdeletesection
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
@@ -81,9 +89,17 @@ Filename: "{app}\{#AppExe}"; Description: "Запустить {#AppName}"; Flags
 Filename: "{app}\{#AppExe}"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "ZapretXmelCleanup"
 
 [UninstallDelete]
+Type: files; Name: "{app}\protected-core.ini"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+function UsesProtectedCore(): Boolean;
+begin
+  Result := (CompareText(ExpandConstant('{app}'),
+                         ExpandConstant('{commonpf64}\{#AppName}')) = 0) and
+            not FileExists(ExpandConstant('{app}\location.txt'));
+end;
+
 function AppRunning(): Boolean;
 begin
   Result := CheckForMutexes('{#AppMutex}');
@@ -123,6 +139,50 @@ begin
     end;
 end;
 
+function StatusHelper(Args: String): Boolean;
+var
+  Exe: String;
+  ExitCode: Integer;
+begin
+  Exe := ExpandConstant('{sys}\{#StatusExe}');
+#if VER >= EncodeVer(7, 0, 0)
+  if not FileExists(ApplyPathRedirRulesForCurrentProcess(True, Exe)) then
+#else
+  if not FileExists(Exe) then
+#endif
+  begin
+    Log(Format('Фоновая служба: отсутствует %s', [Exe]));
+    Result := Args <> '--install';
+    Exit;
+  end;
+#if VER >= EncodeVer(7, 0, 0)
+  Result := ExecWithNativeSysDir(Exe, Args, ExpandConstant('{win}'), SW_HIDE,
+                                ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+#else
+  Result := Exec(Exe, Args, ExpandConstant('{win}'), SW_HIDE,
+                 ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+#endif
+  if not Result then
+    Log(Format('Фоновая служба: %s завершилось с кодом %d', [Args, ExitCode]));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not StatusHelper('--stop-installed') then
+    Result := 'Не удалось остановить фоновую службу ZapretXmel для обновления.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  if not StatusHelper('--install') then
+    RaiseException('Не удалось установить фоновую службу ZapretXmel.');
+  if UsesProtectedCore() and FileExists(ExpandConstant('{app}\core\bin\winws2.exe')) then
+    StatusHelper('--approve-core');
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := ProgramClosed();
@@ -138,6 +198,9 @@ begin
       Result := False;
       Exit;
     end;
+  Result := StatusHelper('--remove');
+  if not Result then
+    MsgBox('Не удалось удалить фоновую службу ZapretXmel.', mbError, MB_OK);
 end;
 
 function RelaunchAfterUpdate(): Boolean;

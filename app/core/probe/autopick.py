@@ -34,7 +34,7 @@ from typing import Literal
 
 from app.core import ipset, paths, winws
 from app.core.batfile import StrategySpec
-from app.core.probe import dpi, services
+from app.core.probe import adaptive, dpi, services
 from app.core.probe.dpi import DpiResult, DpiStatus, DpiTarget
 from app.core.probe.services import CheckResult, Service, ServiceResult
 
@@ -328,7 +328,11 @@ def combine(first: StrategyScore, second: StrategyScore) -> StrategyScore:
                     elapsed_ms=round(statistics.median(times), 1) if times else 0.0,
                 )
             )
-        merged.append(replace(result, checks=checks))
+        http3 = result.http3
+        second_http3 = later.get(result.service, result).http3
+        if http3 is None or (http3.ok and second_http3 is not None):
+            http3 = second_http3
+        merged.append(replace(result, checks=checks, http3=http3))
     return build_services_score(first.name, merged, [], is_baseline=first.is_baseline)
 
 
@@ -405,6 +409,7 @@ class AutoPicker:
         stop_when: Callable[[StrategyScore], bool] | None = None,
         done: list[StrategyScore] | None = None,
         on_checkpoint: Callable[[Report], None] | None = None,
+        tune: bool = False,
     ) -> Report:
         """Перебирает стратегии и возвращает отчёт.
 
@@ -494,6 +499,9 @@ class AutoPicker:
                         self._recheck_leaders(report, specs, chosen, dpi_targets, on_progress)
                     finally:
                         self._timings = report.timings
+            if tune and not is_dpi and not report.cancelled and not self.cancel.is_set():
+                self._tune(report, specs, chosen, on_progress)
+                report.cancelled = self.cancel.is_set()
         finally:
             winws.kill_all()
             if is_dpi and original_ipset != "any":
@@ -510,6 +518,57 @@ class AutoPicker:
         report.timings["other"] = max(0.0, total - sum(report.timings.values()))
         report.timings["total"] = total
         return report
+
+    def _tune(
+        self, report: Report, specs: list[StrategySpec], chosen: list[Service],
+        on_progress: OnProgress | None,
+    ) -> None:
+        from app.core import merge
+
+        baseline = report.baseline
+        if baseline is None or _baseline_passed(baseline, chosen):
+            return
+        best = report.best_available
+        if best is not None and not best.broken_services:
+            return
+
+        by_name = {spec.name: spec for spec in specs}
+        bases = [by_name[score.name] for score in report.ranked
+                 if score.started and score.name in by_name][:2]
+        candidates = adaptive.variants(bases, specs, paths.core_dir())
+        winner: tuple[StrategySpec, StrategyScore] | None = None
+        references = [baseline] if best is None else [baseline, best]
+
+        def improves(score: StrategyScore) -> bool:
+            return score.started and all(
+                set(reference.working_services) <= set(score.working_services)
+                and _beats(score, reference) for reference in references
+            )
+
+        for spec in candidates:
+            if self.cancel.is_set():
+                return
+            self._say(on_progress, f"Проверяю новый вариант: {spec.name}")
+            first = self._run_one(spec, chosen, [], on_progress)
+            if not improves(first) or self.cancel.is_set():
+                continue
+            self._say(on_progress, f"Перепроверяю новый вариант: {spec.name}")
+            second = self._run_one(spec, chosen, [], on_progress)
+            confirmed = set(first.working_services) <= set(second.working_services)
+            if not improves(second) or not confirmed:
+                continue
+            score = combine(first, second)
+            if improves(score) and (winner is None or score.sort_key < winner[1].sort_key):
+                winner = spec, score
+
+        if winner is None or self.cancel.is_set():
+            return
+        spec, score = winner
+        plan = merge.MergePlan({"Адаптивный подбор": ", ".join(base.name for base in bases)})
+        with spec.path.open("x", encoding="utf-8", newline=merge.WINDOWS_NEWLINE) as handle:
+            handle.write(merge.to_bat(spec.argv, plan, spec.path.parent))
+        report.scores.append(score)
+        report.rechecked.append(spec.name)
 
     def _recheck_leaders(
         self,
@@ -593,6 +652,10 @@ class AutoPicker:
                 pool.submit(services.check, service, self.timeout, self.parallel): service
                 for service in chosen
             }
+            http3 = {
+                service.name: pool.submit(services.check_http3, target, self.timeout)
+                for service in chosen if (target := services.http3_target(service)) is not None
+            }
             for future, service in futures.items():
                 if self.cancel.is_set():
                     future.cancel()
@@ -601,6 +664,17 @@ class AutoPicker:
                     results.append(future.result())
                 except Exception:  # noqa: BLE001 — один упавший сервис не рушит прогон
                     log.exception("Проверка сервиса %s завершилась ошибкой", service.name)
+            if self.cancel.is_set():
+                for future in http3.values():
+                    future.cancel()
+            else:
+                for index, result in enumerate(results):
+                    if (future := http3.get(result.service)) is None:
+                        continue
+                    try:
+                        results[index] = replace(result, http3=future.result())
+                    except Exception:  # noqa: BLE001 — дополнительная проба не блокирует подбор
+                        log.exception("Проверка HTTP/3 для %s завершилась ошибкой", result.service)
 
         order = {service.name: index for index, service in enumerate(chosen)}
         results.sort(key=lambda result: order.get(result.service, 0))
@@ -784,6 +858,7 @@ def _score_from(data: dict) -> StrategyScore:
             service=item["service"],
             checks=[CheckResult(**check) for check in item.get("checks", [])],
             measures_bypass=item.get("measures_bypass", True),
+            http3=CheckResult(**item["http3"]) if item.get("http3") else None,
         )
         for item in data.get("services", [])
     ]

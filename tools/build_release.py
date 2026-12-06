@@ -26,7 +26,10 @@ import re
 import shutil
 import subprocess
 import sys
+from io import BytesIO
 from pathlib import Path
+from urllib.request import urlopen
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -47,6 +50,9 @@ SETUP_NAME = f"{NAME}-Windows-Setup"
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 INSTALLER_SCRIPT = ROOT / "installer" / f"{NAME}.iss"
+HTTP3_CURL_BUILD = "8.23.0_11"
+HTTP3_CURL_PACKAGE = f"curl-{HTTP3_CURL_BUILD}-win64-mingw"
+HTTP3_CURL_SHA256 = "95e9a72971c5e84ddf601884abdcc05e7eb6c2507100133283aa79e83c8cb610"
 
 ISCC_PLACES = tuple(
     Path(os.environ.get(variable, default)) / "Inno Setup 6" / "ISCC.exe"
@@ -161,7 +167,31 @@ def build_webview_host() -> Path:
     return folder / f"{name}.exe"
 
 
-def build(onedir: bool = False, *, webview_host: Path | None = None) -> Path:
+def prepare_http3_curl() -> Path:
+    """Официальный статический curl и лицензии его компонентов."""
+    url = f"https://curl.se/windows/dl-{HTTP3_CURL_BUILD}/{HTTP3_CURL_PACKAGE}.zip"
+    with urlopen(url, timeout=30) as response:  # noqa: S310 — фиксированный HTTPS и SHA-256
+        data = response.read(32 * 1024 * 1024)
+    if hashlib.sha256(data).hexdigest() != HTTP3_CURL_SHA256:
+        raise SystemExit("SHA-256 архива curl для HTTP/3 не совпал")
+
+    folder = BUILD / "http3"
+    folder.mkdir(parents=True, exist_ok=True)
+    prefix = f"{HTTP3_CURL_PACKAGE}/"
+    with ZipFile(BytesIO(data)) as archive:
+        (folder / "curl.exe").write_bytes(archive.read(f"{prefix}bin/curl.exe"))
+        (folder / "COPYING.txt").write_bytes(archive.read(f"{prefix}COPYING.txt"))
+        for name in archive.namelist():
+            parts = name.removeprefix(prefix).split("/")
+            if (name.startswith(prefix) and len(parts) == 3 and parts[0] == "dep"
+                    and parts[2].startswith(("COPYING.", "LICENSE."))):
+                (folder / f"{parts[1]}-{parts[2]}").write_bytes(archive.read(name))
+    return folder
+
+
+def build(
+    onedir: bool = False, *, webview_host: Path | None = None, http3_curl: Path | None = None,
+) -> Path:
     """Собирает программу. Одним файлом — в `dist`, папкой — в `build/onedir`.
 
     Папка не кладётся в `dist`: в релиз она уходит только внутри установщика.
@@ -214,16 +244,17 @@ def build(onedir: bool = False, *, webview_host: Path | None = None) -> Path:
         # импортом внутри функций (экраны, профили, место установки), и по
         # одному анализу вызовов PyInstaller их не видит.
         "--collect-submodules=app",
-        # Запрос прав вшивается в манифест, иначе программа каждый раз
-        # перезапускалась бы через UAC вручную.
-        "--uac-admin",
         # Выполняется до импорта Qt: ловит чужие пути во временную папку,
         # доставшиеся от программы, которая нас запустила.
         f"--runtime-hook={ROOT / 'tools' / 'runtime_hook_clean_env.py'}",
         str(ROOT / "app" / "__main__.py"),
     ]
+    if not onedir:
+        command.insert(-1, "--uac-admin")
     if webview_host is not None:
         command.insert(-1, f"--add-data={webview_host};assets")
+    if http3_curl is not None:
+        command.insert(-1, f"--add-data={http3_curl};http3")
 
     print("собираю:", NAME, __version__, mode)
     # Qt uses Windows ICU. PyInstaller searches PATH in order and can otherwise
@@ -253,6 +284,23 @@ def find_iscc() -> Path:
     )
 
 
+def build_status_service() -> Path:
+    compiler = Path(os.environ["SYSTEMROOT"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    if not compiler.is_file():
+        raise SystemExit("не найден компилятор .NET Framework для помощника")
+    exe = BUILD / "ZapretXmelStatusService.exe"
+    subprocess.run(  # noqa: S603 — компилятор и исходник из фиксированных путей
+        [
+            str(compiler), "/nologo", "/warnaserror+", "/optimize+", "/platform:x64",
+            "/r:System.ServiceProcess.dll", f"/out:{exe}",
+            str(ROOT / "tools/status_service_prototype.cs"),
+            str(ROOT / "tools/protected_core.cs"),
+        ],
+        cwd=ROOT, check=True,
+    )
+    return exe
+
+
 def build_installer(folder: Path) -> Path:
     """Собирает установщик поверх сборки папкой."""
     numbers = ".".join(str(part) for part in version_numbers(__version__))
@@ -262,6 +310,7 @@ def build_installer(folder: Path) -> Path:
         f"/DAppVersion={__version__}",
         f"/DFileVersion={numbers}",
         f"/DSourceDir={folder}",
+        f"/DStatusHelper={build_status_service()}",
         f"/DOutputDir={DIST}",
         f"/DRoot={ROOT}",
         str(INSTALLER_SCRIPT),
@@ -299,11 +348,13 @@ def main(argv: list[str] | None = None) -> int:
 
     # Сама сборка называется ZapretXmel.exe — это имя видно в диспетчере задач.
     # В релиз она уходит под именем с системой.
+    http3_curl = prepare_http3_curl()
     webview_host = build_webview_host()
-    portable = build(webview_host=webview_host).replace(DIST / f"{PORTABLE_NAME}.exe")
-    built = [portable]
+    portable = build(webview_host=webview_host, http3_curl=http3_curl)
+    built = [portable.replace(DIST / f"{PORTABLE_NAME}.exe")]
     if not portable_only:
-        built.append(build_installer(build(onedir=True, webview_host=webview_host).parent))
+        onedir = build(onedir=True, webview_host=webview_host, http3_curl=http3_curl)
+        built.append(build_installer(onedir.parent))
 
     print()
     for path in built:

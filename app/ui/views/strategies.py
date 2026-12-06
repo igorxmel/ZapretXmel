@@ -393,6 +393,8 @@ class StrategiesView(QWidget):
             self.controller.message.emit(f"Выбрана стратегия «{spec.name}»")
 
     def _apply_selected(self) -> None:
+        if not self.controller.require_core_admin():
+            return
         spec = self._current_spec()
         if spec is None:
             return

@@ -66,6 +66,8 @@ def check_target(path: Path) -> str:
     Кириллица в пути и OneDrive не запрещены здесь: о них предупреждает
     диагностика, и запрещать выбор из-за предупреждения было бы грубо.
     """
+    if paths.uses_protected_core():
+        return "Защищённое ядро установлено в Program Files. Выбор папки доступен в Portable."
     try:
         target = Path(path).expanduser()
     except (OSError, ValueError):

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core.appprofile import Profile
+from app.core.appprofile import Profile, parse_gaming_list
 from app.ui import dialogs
 from app.ui.theme.tokens import COLORS, SPACE
 
@@ -100,16 +100,17 @@ class ProfileEditor(dialogs.Dialog):
         form.addWidget(self._label("Приложение"))
         form.addLayout(app_row)
 
-        self._tcp = QLineEdit(self._ports_text(profile.tcp_ports))
-        self._tcp.setPlaceholderText("например 443, 80")
-        form.addWidget(self._field("Порты TCP", self._tcp))
-
-        self._udp = QLineEdit(self._ports_text(profile.udp_ports))
-        self._udp.setPlaceholderText("например 49152-65535")
-        form.addWidget(self._field("Порты UDP", self._udp))
-
-        form.addWidget(self._label("Адреса — по одному в строке"))
-        self._addresses = QPlainTextEdit("\n".join(profile.addresses))
+        if profile.gaming_list:
+            form.addWidget(self._label("Домены и адреса — по одному в строке"))
+        else:
+            self._tcp = QLineEdit(self._ports_text(profile.tcp_ports))
+            self._tcp.setPlaceholderText("например 443, 80")
+            form.addWidget(self._field("Порты TCP", self._tcp))
+            self._udp = QLineEdit(self._ports_text(profile.udp_ports))
+            self._udp.setPlaceholderText("например 49152-65535")
+            form.addWidget(self._field("Порты UDP", self._udp))
+            form.addWidget(self._label("Адреса — по одному в строке"))
+        self._addresses = QPlainTextEdit("\n".join(profile.addresses + profile.domains))
         self._addresses.setFixedHeight(LIST_HEIGHT)
         form.addWidget(self._addresses)
 
@@ -196,16 +197,20 @@ class ProfileEditor(dialogs.Dialog):
         if not name:
             return "У профиля должно быть название."
 
-        tcp = _numbers(self._tcp.text())
-        udp = _numbers(self._udp.text())
-        addresses = _lines(self._addresses.toPlainText())
-
-        # Та же проверка, что у записи: фильтр без адресов или без портов
-        # подошёл бы под любой пакет и накрыл бы весь трафик, а не игру.
-        if not addresses:
-            return "Нужен хотя бы один адрес — иначе фильтр накроет весь трафик."
-        if not (tcp or udp):
-            return "Нужен хотя бы один порт: TCP или UDP."
+        text = self._addresses.toPlainText()
+        tcp, udp, domains = [], [], []
+        if self.profile.gaming_list:
+            addresses, domains = parse_gaming_list(text)
+            if not (addresses or domains):
+                return "Нужен хотя бы один корректный домен или публичный IP-адрес."
+        else:
+            tcp = _numbers(self._tcp.text())
+            udp = _numbers(self._udp.text())
+            addresses = _lines(text)
+            if not addresses:
+                return "Нужен хотя бы один адрес — иначе фильтр накроет весь трафик."
+            if not (tcp or udp):
+                return "Нужен хотя бы один порт: TCP или UDP."
 
         self.saved = Profile(
             name=name,
@@ -216,5 +221,8 @@ class ProfileEditor(dialogs.Dialog):
             addresses=addresses,
             source_strategy=self.profile.source_strategy,
             auto_start=self._auto.isChecked(),
+            gaming_list=self.profile.gaming_list,
+            gaming_baseline=self.profile.gaming_baseline,
+            domains=domains,
         )
         return ""

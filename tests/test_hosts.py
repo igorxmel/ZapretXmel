@@ -63,3 +63,38 @@ def test_section_round_trip(hosts_file) -> None:
 
     assert hosts.remove()
     assert hosts_file.read_text(encoding="utf-8").strip() == "127.0.0.1 localhost"
+
+
+def test_ai_dns_leaves_existing_hosts_and_flowseal_untouched(hosts_file) -> None:
+    hosts_file.write_text("127.0.0.1 localhost\n8.8.8.8 claude.ai\n", encoding="utf-8")
+    hosts.apply("1.1.1.1 example.org")
+
+    count = hosts.apply(
+        "9.9.9.9 chatgpt.com\n8.8.4.4 claude.ai", hosts.AI_MARKERS, skip_existing=True
+    )
+    assert count == 1
+    assert hosts.ai_enabled()
+    assert "8.8.4.4 claude.ai" not in hosts_file.read_text(encoding="utf-8")
+    assert hosts.remove(hosts.AI_MARKERS)
+    assert not hosts.ai_enabled()
+    assert hosts.status().managed
+    assert "8.8.8.8 claude.ai" in hosts_file.read_text(encoding="utf-8")
+
+
+def test_unclosed_section_cannot_remove_other_lines(hosts_file) -> None:
+    original = hosts_file.read_text(encoding="utf-8")
+    original += hosts.AI_MARKERS[0] + "\n8.8.8.8 example.org"
+    hosts_file.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError, match="Повреждены маркеры"):
+        hosts.remove(hosts.AI_MARKERS)
+    assert hosts_file.read_text(encoding="utf-8") == original
+
+
+def test_ai_dns_skips_private_and_unrelated_hosts() -> None:
+    from app.core import ai_dns
+
+    assert ai_dns.candidates(
+        "127.0.0.1 chatgpt.com\n224.0.0.1 claude.ai\n"
+        "8.8.8.8 CHATGPT.COM. unrelated.example\n8.8.8.8 chatgpt.com\n"
+        "1.1.1.1 claude.ai # gemini.google.com\n1.1.1.1 not-claude.ai"
+    ) == {"chatgpt.com": ["8.8.8.8"], "claude.ai": ["1.1.1.1"]}

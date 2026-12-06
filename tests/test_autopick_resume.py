@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.probe import autopick, http
+from app.core.probe import autopick, http, services
 from app.core.probe.services import CheckResult, ServiceResult
+from app.core.probe.targets import Target
 
 
 def _score(name: str, *checks: tuple[bool, float]) -> autopick.StrategyScore:
@@ -106,6 +107,39 @@ def test_progress_survives_a_restart(data) -> None:
     assert restored.services[0].checks[0].elapsed_ms == 80.0
 
 
+@pytest.mark.parametrize(
+    ("ok", "detail", "mark"), [(True, "✓", "✓"), (False, "сбой", "✗"), (False, "не проверен", "—")],
+)
+def test_http3_survives_resume_without_counting_towards_score(data, ok, detail, mark) -> None:
+    result = ServiceResult(
+        service="YouTube",
+        checks=[CheckResult("YouTubeWeb · TLS 1.3", True, target="YouTubeWeb")],
+        http3=CheckResult("HTTP/3", ok, detail, target="YouTubeWeb"),
+    )
+    score = autopick.build_services_score("a", [result], [])
+    autopick.save_progress(_report(score), ["a", "b"])
+
+    unfinished = autopick.load_progress(["a", "b"])
+
+    assert unfinished is not None
+    restored = unfinished.scores[0]
+    assert restored.services == [result]
+    assert restored.ok == 1 and restored.error == 0
+    assert restored.services[0].works
+    assert restored.services_label == f"YouTube 1/1 · HTTP/3 {mark}"
+
+
+def test_http3_target_and_unavailable_curl(monkeypatch: pytest.MonkeyPatch) -> None:
+    google = Target("GoogleMain", url="https://www.google.com")
+    other = Target("Other", url="https://example.com")
+    assert services.http3_target(services.Service("Google", targets=(other, google))) == google
+    assert services.http3_target(services.Service("Other", targets=(other,))) is None
+
+    monkeypatch.setattr(services, "probe_http3", lambda target, timeout: None)
+    result = services.check_http3(google, 5)
+    assert result.detail == "не проверен"
+
+
 def test_changed_strategies_start_over(data) -> None:
     """Обновилось ядро или добавили свою стратегию — старые итоги уже про другое."""
     autopick.save_progress(_report(_score("a", (True, 1))), ["a", "b"])
@@ -178,3 +212,41 @@ def test_best_result_gets_its_own_banner() -> None:
     assert view._best_score.text() == "2/2"
     assert "winner" in view._best_name.text() and "100 мс" in view._best_name.text()
     assert view._apply_button.parent() is view._banner
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_adaptive_only_saves_a_repeated_improvement(tmp_path, monkeypatch, confirm) -> None:
+    from app.core.batfile import StrategySpec, parse_bat
+
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "winws2.exe").touch()
+    spec = StrategySpec(
+        "general", tmp_path / "general.bat",
+        ["--wf-tcp-out=443", "--filter-tcp=443", "--lua-desync=fake:repeats=6"],
+        engine="winws2.exe",
+    )
+    old = _score(spec.name, (True, 1), (False, 1))
+    baseline = _score("без обхода", (False, 1), (False, 1))
+    baseline.is_baseline = True
+    report = autopick.Report("services", "", "", [], baseline=baseline, scores=[baseline, old])
+    monkeypatch.setattr(autopick.paths, "core_dir", lambda: tmp_path)
+    picker = autopick.AutoPicker()
+    attempts = {}
+
+    def run(candidate, *_):
+        attempts[candidate.name] = attempts.get(candidate.name, 0) + 1
+        passed = confirm or attempts[candidate.name] == 1
+        return _score(candidate.name, (True, 1), (passed, 1))
+
+    monkeypatch.setattr(picker, "_run_one", run)
+    picker._tune(report, [spec], [], None)
+    generated = list(tmp_path.glob("general (Подбор *).bat"))
+    assert len(generated) == int(confirm)
+    assert report.best is not None
+    if confirm:
+        saved = parse_bat(generated[0], root=tmp_path)
+        assert saved.name == report.best.name
+        assert saved.argv != spec.argv
+        assert any(arg.startswith("--lua-desync=fake:repeats=") for arg in saved.argv)
+    else:
+        assert report.best.name == spec.name

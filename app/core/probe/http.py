@@ -16,6 +16,7 @@ import functools
 import logging
 import re
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -180,13 +181,48 @@ def _classify(returncode: int, stderr: str) -> Outcome:
     return Outcome.ERROR
 
 
-def probe(target: Target, protocol: str, args: tuple[str, ...], timeout: int = 5) -> ProbeResult:
+@functools.cache
+def http3_curl() -> Path | None:
+    """Приоритет у бинарника из сборки. В исходниках годится системный curl с HTTP/3."""
+    bundled = getattr(sys, "_MEIPASS", None)
+    candidates = (Path(bundled) / "http3" / "curl.exe", CURL) if bundled else (CURL,)
+    for exe in candidates:
+        if not exe.is_file():
+            continue
+        try:
+            version = subprocess.run(  # noqa: S603 — системный или проверенный встроенный curl
+                [str(exe), "-q", "--version"], capture_output=True, timeout=5,
+                creationflags=CREATE_NO_WINDOW, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if version.returncode == 0 and any(
+            b"HTTP3" in line.split() for line in version.stdout.splitlines()
+            if line.startswith(b"Features:")
+        ):
+            return exe
+    return None
+
+
+def probe_http3(target: Target, timeout: int) -> ProbeResult | None:
+    if (exe := http3_curl()) is None:
+        return None
+    args = ("--http3-only",) if exe == CURL else ("--http3-only", "--ca-native")
+    return probe(target, "HTTP/3", args, timeout, executable=exe)
+
+
+def probe(
+    target: Target, protocol: str, args: tuple[str, ...], timeout: int = 5,
+    *, executable: Path | None = None,
+) -> ProbeResult:
     """Выполняет одну пробу и классифицирует результат."""
-    if not curl_available():
+    if executable is None and not curl_available():
         raise CurlMissingError(f"не найден {CURL}")
+    executable = executable or CURL
 
     command = [
-        str(CURL),
+        str(executable),
+        "-q",
         "-I",
         "-s",
         "--show-error",
@@ -200,7 +236,7 @@ def probe(target: Target, protocol: str, args: tuple[str, ...], timeout: int = 5
         str(timeout),
         "--connect-timeout",
         str(min(2, timeout)),
-        NO_REVOKE,
+        *((NO_REVOKE,) if executable == CURL else ()),
         *args,
         target.url,
     ]

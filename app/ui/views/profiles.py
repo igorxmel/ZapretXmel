@@ -14,6 +14,7 @@ from PyQt6.QtCore import QFileInfo, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFileIconProvider,
     QHBoxLayout,
     QLabel,
@@ -206,6 +207,10 @@ class ProfilesView(QWidget):
         head.addWidget(self._new_button)
         body.addLayout(head)
 
+        ready = QPushButton("Готовые игровые профили…")
+        ready.clicked.connect(self._choose_gaming_profile)
+        body.addWidget(ready)
+
         self._list = QListWidget()
         self._list.setObjectName("ProgramList")
         self._list.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
@@ -214,7 +219,7 @@ class ProfilesView(QWidget):
         body.addWidget(self._list, 1)
 
         self._empty = QLabel(
-            "Профилей пока нет. Запишите программу слева — профиль появится здесь."
+            "Добавьте готовый игровой профиль или запишите нужную программу."
         )
         self._empty.setObjectName("Muted")
         self._empty.setWordWrap(True)
@@ -261,6 +266,10 @@ class ProfilesView(QWidget):
         """
         super().showEvent(event)
         self._apps_timer.start()
+        from app import smoke
+
+        if not smoke.requested():
+            appprofile.schedule_gaming_refresh()
 
     def hideEvent(self, event) -> None:  # noqa: N802 — имя задано Qt
         super().hideEvent(event)
@@ -339,7 +348,7 @@ class ProfilesView(QWidget):
         не вспомнить, к чему он относится.
         """
         head = f"{profile.name}  ·  работает" if running else profile.name
-        app = appprofile.display_name(profile.exe) if profile.exe else "приложение не указано"
+        app = appprofile.display_name(profile.exe) if profile.exe else "фильтр по адресам и портам"
         return f"{head}\n{app}"
 
     def _selected_name(self) -> str:
@@ -539,6 +548,35 @@ class ProfilesView(QWidget):
         if profile is None:
             return
         self._open_editor(profile)
+
+    def _choose_gaming_profile(self) -> None:
+        title = "Готовые игровые профили"
+        dialog = dialogs.Dialog(
+            self, title, "Выберите игру или сервис",
+            "Steam использует сеть Valve. Остальные профили взяты из игровых списков Zapret-GUI.",
+            caption=title,
+        )
+        choices = QComboBox()
+        choices.setAccessibleName("Игра или сервис")
+        choices.addItems([appprofile.STEAM_PROFILE_NAME, *appprofile.GAMING_LISTS])
+        dialog.insert_widget(choices)
+        dialog.add_action("Отмена")
+        dialog.add_action("Добавить", primary=True)
+        if dialog.ask() == "Добавить":
+            self._add_gaming_profile(choices.currentText())
+
+    def _add_gaming_profile(self, name: str) -> None:
+        try:
+            profile = appprofile.ensure_gaming_profile(name)
+        except (OSError, ValueError) as error:
+            self._say(f"Не удалось добавить игровой профиль. {error}", COLORS["danger"])
+            return
+        self._reload_profiles()
+        self._restore_selection(profile.name)
+        if profile.name in self.controller.status.active_profiles:
+            self._say("Профиль уже работает.")
+        else:
+            self._say("Профиль выбран. Нажмите «Включить», чтобы запустить его.")
 
     def _new_profile(self) -> None:
         self._open_editor(Profile(name=""), is_new=True)

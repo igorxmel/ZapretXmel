@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app import __version__
-from app.core import changelog, foreground, singleton, updates
+from app.core import changelog, foreground, paths, singleton, updates
 from app.core.config import Settings
 from app.core.updater import selfupdate
 from app.ui import dialogs, motion, polish
@@ -102,10 +102,11 @@ class MainWindow(FramelessWindow):
     экономии нескольких мегабайт памяти.
     """
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, managed_service: bool = False):
         super().__init__("ZapretXmel")
         self.settings = settings
         self.controller = Controller(settings, self)
+        self.controller.managed_service = managed_service
         self._quitting = False
         self._updates_manual = False
         # Перепроверка после установки: снимает поставленное, но не шумит.
@@ -457,6 +458,7 @@ class MainWindow(FramelessWindow):
         self._tray = Tray(self.controller, self)
         self._tray.show_requested.connect(self._restore_window)
         self._tray.quit_requested.connect(self.quit)
+        self._tray.elevate_requested.connect(self._elevate_interface)
         self._tray.show()
 
     def _connect(self) -> None:
@@ -676,8 +678,17 @@ class MainWindow(FramelessWindow):
         self.navigate("dashboard")
 
         if not self.settings.first_run_done and not self.settings.desktop_shell:
-            self.show_welcome()
-            return
+            if self.controller.managed_service and paths.uses_protected_core():
+                self.settings.first_run_done = True
+                self.settings.save()
+                if not status.core_present:
+                    self._show_toast(
+                        "Для настройки ядра запустите ZapretXmel от имени администратора из трея.",
+                        COLORS["info"],
+                    )
+            else:
+                self.show_welcome()
+                return
 
         if self.isVisible():
             self._show_whats_new()
@@ -1153,6 +1164,12 @@ class MainWindow(FramelessWindow):
             except OSError:
                 log.warning("Не удалось сохранить стандартный интерфейс", exc_info=True)
         self.present()
+
+    def _elevate_interface(self) -> None:
+        from app.core import elevation
+
+        if elevation.relaunch_as_admin([singleton.RESTART_FLAG]):
+            self.quit()
 
     def quit(self) -> None:
         self._quitting = True

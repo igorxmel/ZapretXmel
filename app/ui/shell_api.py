@@ -601,6 +601,8 @@ class ShellActions:
             profile = self._profile({"name": name})
         if profile.name in self.controller.status.active_profiles:
             raise ApiError(409, "Сначала остановите профиль.")
+        if profile.gaming_list:
+            raise ApiError(409, "Готовый игровой профиль можно изменить в редакторе профилей.")
         addresses = payload.get("addresses", profile.addresses)
         if not isinstance(addresses, list) or not addresses or any(
             not isinstance(value, str) or not lists.is_valid_ip(value) for value in addresses

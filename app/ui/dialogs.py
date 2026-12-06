@@ -107,6 +107,7 @@ class Dialog(QDialog):
         tone: str = "",
         *,
         appearance: dict[str, str | int] | None = None,
+        caption: str = "",
     ):
         super().__init__(parent)
         appearance = appearance or {}
@@ -132,7 +133,7 @@ class Dialog(QDialog):
         inner = QVBoxLayout(frame)
         inner.setContentsMargins(0, 0, 0, 0)
         inner.setSpacing(0)
-        caption = "ZapretXmel" if appearance else ""
+        caption = caption or ("ZapretXmel" if appearance else "")
         inner.addWidget(TitleBar(self, title, compact=True, caption=caption))
 
         body = QVBoxLayout()

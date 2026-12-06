@@ -301,6 +301,14 @@ class StatusNotices(QWidget):
         self.setVisible(vpn_shown or bool(status.foreign_install))
 
 
+YOUTUBE_WS_LABELS = {
+    "disabled": "Без доп. режима",
+    "ws-disorder": "Стандартный",
+    "ws-disorder2": "Альтернативный",
+    "ws-fake": "WS Fake",
+}
+
+
 class QuickPanel(QWidget):
     """Выбор стратегии и быстрая проверка.
 
@@ -310,7 +318,10 @@ class QuickPanel(QWidget):
     # Появился ответ проверки: в маленьком окне он мог оказаться за краем.
     answer_shown = pyqtSignal()
 
-    def __init__(self, controller: Controller, parent: QWidget | None = None):
+    def __init__(
+        self, controller: Controller, parent: QWidget | None = None,
+        *, show_youtube_ws: bool = False,
+    ):
         super().__init__(parent)
         self.controller = controller
         self._quick: QuickCheckWorker | None = None
@@ -336,6 +347,10 @@ class QuickPanel(QWidget):
         self._hint.setStyleSheet(f"color: {COLORS['warning']};")
         self._hint.hide()
         body.addWidget(self._hint)
+
+        self._youtube_ws_row = self._build_youtube_ws_row() if show_youtube_ws else None
+        if self._youtube_ws_row is not None:
+            body.addWidget(self._youtube_ws_row)
 
         # Называем делом, а не намерением: рядом на экране «Стратегии» стоит
         # «Применить и включить», и разница между двумя «Применить» была
@@ -390,6 +405,47 @@ class QuickPanel(QWidget):
         flow.running_changed.connect(self._repair_running)
         flow.progress.connect(lambda text: self._say_check(text, COLORS["text_muted"]))
         flow.finished.connect(self._say_check)
+
+    def _build_youtube_ws_row(self) -> QWidget:
+        row = QWidget()
+        row.setObjectName("YouTubeWSRow")
+        row.setStyleSheet("QWidget#YouTubeWSRow { background: transparent; }")
+        row.hide()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACE["sm"])
+        label = QLabel("Загрузка видео YouTube")
+        label.setWordWrap(True)
+        layout.addWidget(label, 1)
+        self._youtube_ws = QComboBox()
+        self._youtube_ws.setAccessibleName(label.text())
+        self._youtube_ws.setToolTip(
+            "Может помочь, если видео зависает, но иногда снижает скорость. "
+            "Смена режима вступит в силу после перезапуска обхода."
+        )
+        self._youtube_ws.activated.connect(self._choose_youtube_ws)
+        layout.addWidget(self._youtube_ws)
+        return row
+
+    def _sync_youtube_ws(self, status: Status) -> None:
+        if self._youtube_ws_row is None:
+            return
+        modes = status.youtube_ws_modes
+        self._youtube_ws_row.setVisible(bool(modes))
+        box = self._youtube_ws
+        if not modes or box.view().isVisible():
+            return
+        if modes != tuple(box.itemData(index) for index in range(box.count())):
+            box.clear()
+            for mode in modes:
+                box.addItem(YOUTUBE_WS_LABELS.get(mode, mode), mode)
+        box.setCurrentIndex(box.findData(status.youtube_ws_mode))
+
+    def _choose_youtube_ws(self, index: int) -> None:
+        mode = self._youtube_ws.itemData(index)
+        if mode is not None:
+            self.controller.set_youtube_ws_mode(mode)
+        self._sync_youtube_ws(self.controller.status)
 
     # --- стратегия --------------------------------------------------------
 
@@ -648,7 +704,8 @@ class QuickPanel(QWidget):
                 lines.append("&nbsp;&nbsp;&nbsp;".join(parts))
         self._watch_line.setText("<br>".join(lines))
 
-    def apply_status(self, _status: Status) -> None:
+    def apply_status(self, status: Status) -> None:
+        self._sync_youtube_ws(status)
         self._say_watch()
         self._sync_strategy_box()
         self._show_hint()

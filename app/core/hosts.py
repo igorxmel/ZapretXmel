@@ -8,12 +8,15 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from threading import RLock
 
 import requests
 
@@ -23,6 +26,9 @@ log = logging.getLogger(__name__)
 
 BEGIN_MARKER = "# >>> ZapretXmel: начало управляемой секции"
 END_MARKER = "# <<< ZapretXmel: конец управляемой секции"
+AI_MARKERS = ("# >>> ZapretXmel: AI DNS", "# <<< ZapretXmel: AI DNS")
+_FLOWSEAL_MARKERS = (BEGIN_MARKER, END_MARKER)
+_EDIT_LOCK = RLock()
 
 HOSTS_URL = (
     "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube"
@@ -74,7 +80,23 @@ def _read() -> str:
 
 def _write(content: str) -> None:
     try:
-        hosts_path().write_text(content, encoding="utf-8")
+        path = hosts_path()
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            pending = Path(handle.name)
+        try:
+            pending.write_text(content, encoding="utf-8")
+            if path.exists():
+                replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+                replace.argtypes = [ctypes.c_wchar_p] * 3 + [
+                    ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p,
+                ]
+                replace.restype = ctypes.c_int
+                if not replace(str(path), str(pending), None, 0, None, None):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            else:
+                pending.rename(path)
+        finally:
+            pending.unlink(missing_ok=True)
     except OSError as error:
         log.warning("Файл hosts не записывается: %s", error)
         raise HostsLocked() from error
@@ -99,20 +121,40 @@ def status() -> HostsStatus:
     )
 
 
-def _extract_section(content: str) -> str | None:
-    if BEGIN_MARKER not in content or END_MARKER not in content:
-        return None
-    _, _, rest = content.partition(BEGIN_MARKER)
-    section, _, _ = rest.partition(END_MARKER)
-    return section.strip("\n")
+def _extract_section(content: str, markers: tuple[str, str] = _FLOWSEAL_MARKERS) -> str | None:
+    begin, end = markers
+    _, found, rest = content.partition(begin)
+    section, closed, _ = rest.partition(end)
+    return section.strip("\n") if found and closed else None
 
 
-def _strip_section(content: str) -> str:
-    if BEGIN_MARKER not in content:
+def _strip_section(content: str, markers: tuple[str, str] = _FLOWSEAL_MARKERS) -> str:
+    begin, end = markers
+    head, found, rest = content.partition(begin)
+    if not found and end not in content:
         return content
-    head, _, rest = content.partition(BEGIN_MARKER)
-    _, _, tail = rest.partition(END_MARKER)
+    _, closed, tail = rest.partition(end)
+    if not found or not closed or head.count(end) or rest.count(begin) or end in tail:
+        raise ValueError("Повреждены маркеры секции ZapretXmel в hosts.")
     return head.rstrip("\n") + "\n" + tail.lstrip("\n")
+
+
+def _mapped_hosts(content: str) -> set[str]:
+    return {
+        alias.lower().rstrip(".") for line in content.splitlines()
+        for alias in line.partition("#")[0].split()[1:]
+    }
+
+
+def ai_unmanaged_hosts() -> set[str]:
+    return _mapped_hosts(_strip_section(_read(), AI_MARKERS))
+
+
+def ai_enabled() -> bool:
+    try:
+        return _extract_section(_read(), AI_MARKERS) is not None
+    except HostsLocked:
+        return False
 
 
 def fetch_upstream(timeout: int = 20) -> str:
@@ -127,39 +169,46 @@ def fetch_upstream(timeout: int = 20) -> str:
 def backup() -> Path:
     """Сохраняет текущий hosts перед изменением."""
     paths.backups_dir().mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     target = paths.backups_dir() / f"hosts-{stamp}.txt"
     target.write_text(_read(), encoding="utf-8")
     return target
 
 
-def apply(section: str) -> int:
+def apply(
+    section: str, markers: tuple[str, str] = _FLOWSEAL_MARKERS, *, skip_existing: bool = False,
+) -> int:
     """Записывает управляемую секцию, оставляя остальной файл нетронутым.
 
     Возвращает число добавленных строк.
     """
-    backup()
-    current = _strip_section(_read()).rstrip("\n")
-
-    lines = [line for line in section.splitlines() if line.strip()]
-    block = "\n".join([BEGIN_MARKER, *lines, END_MARKER])
-    updated = f"{current}\n\n{block}\n" if current else f"{block}\n"
-
-    _write(updated)
-    flush_dns()
+    with _EDIT_LOCK:
+        current = _strip_section(_read(), markers).rstrip("\n")
+        lines = [line for line in section.splitlines() if line.strip()]
+        if skip_existing:
+            existing = _mapped_hosts(current)
+            lines = [line for line in lines if line.split()[1] not in existing]
+            if not lines:
+                raise ValueError("Проверенные домены уже записаны в hosts в других секциях.")
+        block = "\n".join([markers[0], *lines, markers[1]])
+        updated = f"{current}\n\n{block}\n" if current else f"{block}\n"
+        backup()
+        _write(updated)
+        flush_dns()
     log.info("В hosts записано строк: %d", len(lines))
     return len(lines)
 
 
-def remove() -> bool:
+def remove(markers: tuple[str, str] = _FLOWSEAL_MARKERS) -> bool:
     """Убирает управляемую секцию, не трогая чужие записи."""
-    content = _read()
-    if BEGIN_MARKER not in content:
-        return False
-
-    backup()
-    _write(_strip_section(content))
-    flush_dns()
+    with _EDIT_LOCK:
+        content = _read()
+        updated = _strip_section(content, markers)
+        if updated == content:
+            return False
+        backup()
+        _write(updated)
+        flush_dns()
     return True
 
 

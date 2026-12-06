@@ -12,10 +12,12 @@
 
 from __future__ import annotations
 
+import re
 import time
+from html import escape
 
-from PyQt6.QtCore import QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices
+from PyQt6.QtCore import QModelIndex, QPointF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QDesktopServices, QPainter, QPalette, QTextCharFormat, QTextLayout
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -25,6 +27,9 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -127,6 +132,54 @@ class _WholeLabel(QLabel):
         # от этого не меняет ширину, так что пересчёт не зацикливается.
         if event.oldSize().width() != event.size().width():
             self.updateGeometry()
+
+
+class _ServicesDelegate(QStyledItemDelegate):
+    """Окрашивает только значки HTTP/3, сохраняя оформление ячейки таблицы."""
+
+    _MARK = re.compile(r"HTTP/3 ([✓✗—])(?= · |…|$)")
+    _COLOUR = {"✓": "success", "✗": "danger", "—": "text_muted"}
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        styled = QStyleOptionViewItem(option)
+        self.initStyleOption(styled, index)
+        if not self._MARK.search(styled.text):
+            super().paint(painter, option, index)
+            return
+
+        style = self.parent().style()
+        rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, styled, styled.widget)
+        text = styled.fontMetrics.elidedText(styled.text, styled.textElideMode, rect.width())
+        styled.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget)
+        if not text:
+            return
+
+        formats = []
+        for match in self._MARK.finditer(text):
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(COLORS[self._COLOUR[match[1]]]))
+            span = QTextLayout.FormatRange()
+            span.start = len(text[:match.start(1)].encode("utf-16-le")) // 2
+            span.length = 1
+            span.format = fmt
+            formats.append(span)
+
+        layout = QTextLayout(text, styled.font, painter.device())
+        layout.setFormats(formats)
+        layout.beginLayout()
+        line = layout.createLine()
+        layout.endLayout()
+
+        painter.save()
+        painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
+        colour = (
+            QColor(COLORS["text"]) if styled.state & QStyle.StateFlag.State_Selected
+            else styled.palette.color(QPalette.ColorRole.Text)
+        )
+        painter.setPen(colour)
+        layout.draw(painter, QPointF(rect.left(), rect.top() + (rect.height() - line.height()) / 2))
+        painter.restore()
 
 
 class AutoPickView(QWidget):
@@ -244,6 +297,14 @@ class AutoPickView(QWidget):
         self._stop_early.toggled.connect(self._toggle_stop_early)
         body.addWidget(self._stop_early)
 
+        self._adaptive = QCheckBox("Искать новые варианты, если готовые стратегии не справились")
+        self._adaptive.setToolTip(
+            "После обычного подбора проверит варианты с другими настройками повторов "
+            "TCP и UDP. Сохранит победителя, только если он дважды подтвердит улучшение."
+        )
+        self._adaptive.toggled.connect(lambda enabled: self._stop_early.setEnabled(not enabled))
+        body.addWidget(self._adaptive)
+
         body.addWidget(self._build_coverage_box())
 
         self._progress = ShineProgressBar()
@@ -325,6 +386,7 @@ class AutoPickView(QWidget):
 
         self._table = QTableWidget(0, len(COLUMNS))
         self._table.setHorizontalHeaderLabels(COLUMNS)
+        self._table.setItemDelegateForColumn(SERVICES_COLUMN, _ServicesDelegate(self._table))
         for column in range(len(COLUMNS)):
             item = self._table.horizontalHeaderItem(column)
             item.setTextAlignment(
@@ -459,7 +521,8 @@ class AutoPickView(QWidget):
         dpi_mode = self._current_mode() == "dpi"
         for chip in self._service_chips:
             chip.setEnabled(not dpi_mode)
-        self._stop_early.setEnabled(not dpi_mode)
+        self._adaptive.setEnabled(not dpi_mode)
+        self._stop_early.setEnabled(not dpi_mode and not self._adaptive.isChecked())
 
         # В режиме DPI сервисы не проверяются, и столбец про них стоял бы
         # пустым у всех строк подряд — прочерк напротив каждой стратегии
@@ -534,6 +597,8 @@ class AutoPickView(QWidget):
         self._resume_button.show()
 
     def _resume(self) -> None:
+        if not self.controller.require_core_admin():
+            return
         unfinished = self._unfinished
         if unfinished is None or self.controller.picking:
             return
@@ -569,6 +634,9 @@ class AutoPickView(QWidget):
         self._start_button.setEnabled(True)
 
     def _start_now(self, *, shell: bool = False) -> None:
+        if not self.controller.require_core_admin():
+            self._ready()
+            return
         if self.controller.repair.running:
             self.controller.error.emit("Идёт починка, дождитесь её конца.")
             self._ready()
@@ -606,13 +674,18 @@ class AutoPickView(QWidget):
             self._suite_task.start()
             return
 
-        if self._stops_early(mode):
+        tune = not shell and mode == "services" and self._adaptive.isChecked()
+        stop_early = not tune and self._stops_early(mode)
+        if stop_early:
             names = repair.ordered(
                 [spec.name for spec in specs], list(self.controller.settings.favorites)
             )
             by_name = {spec.name: spec for spec in specs}
             specs = [by_name[name] for name in names]
-        self._launch(specs, mode, chosen, stop_early=self._stops_early(mode))
+        if tune:
+            self._launch(specs, mode, chosen, tune=True)
+        else:
+            self._launch(specs, mode, chosen, stop_early=stop_early)
 
     def _suite_loaded(self, targets: list[dpi.DpiTarget]) -> None:
         self._dpi_targets = targets
@@ -626,6 +699,7 @@ class AutoPickView(QWidget):
         chosen: list[services.Service],
         stop_early: bool = False,
         done: list[StrategyScore] | None = None,
+        tune: bool = False,
     ) -> None:
         self._table.setRowCount(0)
         self._report = None
@@ -636,7 +710,7 @@ class AutoPickView(QWidget):
             autopick.clear_progress()
         names = [spec.name for spec in specs]
         # Подбор до первой рабочей короткий, его продолжать незачем.
-        checkpoint = None if stop_early or mode != "services" else (
+        checkpoint = None if stop_early or tune or mode != "services" else (
             lambda report: autopick.save_progress(report, names)
         )
 
@@ -681,6 +755,7 @@ class AutoPickView(QWidget):
             stop_when=(lambda score: repair.fully_works(score, ignored)) if stop_early else None,
             done=done,
             on_checkpoint=checkpoint,
+            tune=tune,
         )
         self._worker.progress.connect(self._status.setText)
         self._worker.strategy_done.connect(self._strategy_done)
@@ -727,7 +802,11 @@ class AutoPickView(QWidget):
         for chip in [*self._service_chips, self._dpi_chip, self._add_targets]:
             if chip is not None:
                 chip.setEnabled(not running)
-        self._stop_early.setEnabled(not running and self._current_mode() == "services")
+        services_mode = self._current_mode() == "services"
+        self._adaptive.setEnabled(not running and services_mode)
+        self._stop_early.setEnabled(
+            not running and services_mode and not self._adaptive.isChecked()
+        )
         if running:
             self._apply_button.setEnabled(False)
 
@@ -750,6 +829,23 @@ class AutoPickView(QWidget):
 
         for column, text in enumerate(values):
             item = QTableWidgetItem(text)
+            if column == SERVICES_COLUMN and score.services:
+                details = []
+                for service in score.services:
+                    http3 = service.http3
+                    if http3 is None:
+                        continue
+                    https = [check for check in service.checks if check.target == http3.target]
+                    status = "доступен" if http3.ok else http3.detail
+                    line = f"{service.service} ({http3.target}): HTTP/3 — {status}"
+                    if https:
+                        line += f", HTTPS {sum(check.ok for check in https)}/{len(https)}"
+                    if http3.reason:
+                        line += f". {http3.reason}"
+                    details.append(line)
+                if details:
+                    details.append("HTTP/3 не влияет на оценку стратегии.")
+                item.setToolTip("<qt>" + "<br>".join(map(escape, [text, *details])) + "</qt>")
             if column >= 2:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if not score.started:
@@ -947,6 +1043,8 @@ class AutoPickView(QWidget):
         self._verdict.setText(f"{note} Проверяю, лучше ли сборка исходных…")
 
     def _apply_best(self) -> None:
+        if not self.controller.require_core_admin():
+            return
         if self._report is None or self._report.best is None:
             return
         name = self._report.best.name

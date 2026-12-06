@@ -10,6 +10,7 @@ import ctypes
 import logging
 import sys
 from pathlib import Path
+from subprocess import list2cmdline
 
 from app.core import paths
 
@@ -25,24 +26,24 @@ def is_admin() -> bool:
         return False
 
 
-def relaunch_as_admin() -> bool:
+def relaunch_as_admin(args: list[str] | None = None) -> bool:
     """Перезапускает приложение через UAC.
 
     Возвращает True, если запрос принят — тогда текущий процесс нужно закрыть.
     False означает, что пользователь отказал или UAC недоступен.
     """
     executable = sys.executable
-    extra = [f'"{arg}"' for arg in sys.argv[1:]]
+    extra = sys.argv[1:] if args is None else args
 
     if getattr(sys, "frozen", False):
-        params = " ".join(extra)
+        params = list2cmdline(extra)
         workdir = str(Path(sys.executable).resolve().parent)
     else:
         # Пакет запускается через -m из корня проекта. Передавать путь к
         # app/__main__.py нельзя: тогда в sys.path попадёт папка app, корень
         # проекта в него не войдёт, и `from app import ...` развалится ещё до
         # первой строки лога — а под pythonw это падение никак не видно.
-        params = " ".join(["-m", "app", *extra])
+        params = list2cmdline(["-m", "app", *extra])
         workdir = str(paths.app_root())
 
     log.info("Перезапуск через UAC: %s %s (рабочая папка %s)", executable, params, workdir)

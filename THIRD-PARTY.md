@@ -5,6 +5,10 @@
 
 ## Внутри сборки
 
+- [curl for Windows](https://curl.se/windows/) 8.23.0_11 используется для прямых
+  проб HTTP/3. Сборщик сверяет SHA-256 официального архива и включает
+  `curl.exe` с лицензиями зависимостей в каталог `http3`.
+
 Эти библиотеки PyInstaller кладёт прямо в `.exe`.
 
 | Компонент | Лицензия | Что делает |
@@ -35,6 +39,9 @@ Qt при этом под LGPL — ограничение идёт не от н�
 | [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) (Flowseal) | MIT | Локальный MTProto-прокси для Telegram |
 
 ## Данные, а не код
+
+- Готовые игровые профили используют списки из [ru-gaming-blocklist](https://github.com/medvedeff-true/ru-gaming-blocklist/tree/3cbcbdd443e1d7fbe69ecac19d717ff4eded1be9).
+  В сборку входит снимок четырёх списков и лицензия источника в `assets/gaming/`.
 
 | Источник | Лицензия | Что берём |
 |---|---|---|

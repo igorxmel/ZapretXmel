@@ -69,12 +69,26 @@ def test_v2_continuation_and_youtube_mode(tmp_path: Path) -> None:
     assert "--name=Profile Example" in spec.argv
     assert spec.sections[-1].methods == ["example"]
 
-    (root / "utils").mkdir()
-    (root / "utils" / "youtube_ws.enabled").write_bytes(b"mode=disabled\r\n")
+    assert batfile.youtube_ws_settings(path) == ("default", ("disabled", "default"))
+    batfile.save_youtube_ws_mode(path, "disabled")
+    settings = root / "utils" / "youtube_ws.enabled"
+    assert settings.read_bytes() == b"mode=disabled\r\n"
+    assert batfile.youtube_ws_settings(path)[0] == "disabled"
+    with pytest.raises(ValueError, match="недоступен"):
+        batfile.save_youtube_ws_mode(path, "unknown")
+    assert settings.read_bytes() == b"mode=disabled\r\n"
     disabled = batfile.parse_bat(path)
     assert "--name=GooglevideoWS" not in disabled.argv
     assert "--ipcache-hostname=1" not in disabled.argv
     assert "--lua-desync=example" in disabled.argv
+
+
+def test_youtube_ws_requires_a_compatible_launch_command(tmp_path: Path) -> None:
+    path = tmp_path / "general.bat"
+    path.write_text('rem %YoutubeWSProfile%\nstart "" "winws2.exe" --filter-tcp=443')
+    assert batfile.youtube_ws_settings(path) == ("", ())
+    path.write_text('start "" "winws.exe" %YoutubeWSProfile%')
+    assert batfile.youtube_ws_settings(path) == ("", ())
 
 
 def test_upgrade_and_rollback_preserve_lists_and_matching_strategies(
