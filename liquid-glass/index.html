@@ -22,7 +22,7 @@
       </div>
       <div class="brand-name">
         <span>Zapret<span class="xmel">Xmel</span></span>
-        <span class="brand-version" id="brand-version">1.0.0</span>
+        <span class="brand-version" id="brand-version">1.1.2</span>
       </div>
     </div>
 
@@ -43,14 +43,20 @@
       <button class="nav-item" type="button" data-tab="settings">Настройки</button>
       <button class="nav-item" type="button" data-tab="support">Поддержка</button>
       <button class="nav-item" type="button" data-tab="logs">Логи</button>
+      <div class="nav-more-wrap" id="nav-more-wrap">
+        <button class="nav-item nav-more-btn" type="button" id="nav-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-more-menu">Ещё ▾</button>
+        <div class="dropdown-menu nav-more-menu" id="nav-more-menu" role="menu"></div>
+      </div>
     </nav>
 
     <div class="glass-pill util-pill">
       <button class="util-link" type="button" id="btn-github" title="Открыть репозиторий на GitHub">GITHUB</button>
-      <button class="win-btn" type="button" id="btn-mini-toggle" title="Мини-окно (~340×460)" aria-label="Переключить мини-окно">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="3"></rect>
-          <rect x="11" y="11" width="7" height="7" rx="1.5"></rect>
+      <button class="win-btn" type="button" id="btn-mini-toggle" title="Мини-окно" aria-label="Мини-окно">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.5 3.5 14 10"></path>
+          <path d="M14 4.5V10h5.5"></path>
+          <path d="M3.5 20.5 10 14"></path>
+          <path d="M10 19.5V14H4.5"></path>
         </svg>
       </button>
       <button class="win-btn" type="button" id="btn-help" title="Как пользоваться" aria-label="Как пользоваться">?</button>
@@ -156,6 +162,10 @@
             <span class="corner-dot"></span>
             <span>Прокси TG</span>
           </button>
+          <button class="corner-pill-btn" id="btn-ai-dns" type="button" title="Управлять записями AI DNS в системном hosts">
+            <span class="corner-dot"></span>
+            <span id="btn-ai-dns-label">AI DNS</span>
+          </button>
         </div>
       </div>
 
@@ -171,6 +181,12 @@
           </div>
         </div>
         <button class="btn-primary" type="button" id="btn-overview-apply">Применить и включить</button>
+      </div>
+
+      <!-- YouTube WS Mode Selector (shown only when modes.length > 0) -->
+      <div class="yt-ws-strip u-hidden" id="yt-ws-bar">
+        <span class="yt-ws-label">YouTube WS</span>
+        <div class="segmented" id="yt-ws-seg" role="group" aria-label="Режим YouTube WS"></div>
       </div>
     </section>
 
@@ -210,6 +226,11 @@
             <span class="kv-key">VPN</span>
             <span class="kv-val muted" id="ov-vpn-status">не обнаружен</span>
           </div>
+          <div class="kv-row" id="ov-ai-dns-row">
+            <span class="kv-key">AI DNS</span>
+            <span class="kv-val muted" id="ov-ai-dns-status">выключен</span>
+          </div>
+          <div class="field-hint u-hidden" id="ov-ai-dns-detail"></div>
         </div>
 
         <div class="vpn-box">
@@ -407,6 +428,10 @@
           <input type="checkbox" id="chk-autopick-stop-early">
           <span>Остановиться на первой, где работает всё, и включить её</span>
         </label>
+        <label class="glass-checkbox checkbox-spacious u-hidden" id="autopick-adaptive-wrap">
+          <input type="checkbox" id="chk-autopick-adaptive">
+          <span>Дополнительный поиск (расширенный подбор)</span>
+        </label>
       </div>
 
       <div class="smoked-card grow card-space-between">
@@ -550,6 +575,15 @@
           <button class="btn-primary u-hidden" type="button" id="btn-record-save">Остановить и сохранить</button>
           <button class="btn-glass u-hidden" type="button" id="btn-record-cancel">Отменить запись</button>
         </div>
+      </div>
+
+      <!-- Gaming Presets (v1.1.2) -->
+      <div class="smoked-card subtle u-hidden" id="gaming-presets-card">
+        <div class="card-head-row">
+          <span class="section-eyebrow">Готовые игровые профили</span>
+          <span class="field-hint">Добавляются в список профилей, включаются отдельно</span>
+        </div>
+        <div class="gaming-presets-wrap" id="gaming-presets-list"></div>
       </div>
 
       <!-- My Profiles list -->

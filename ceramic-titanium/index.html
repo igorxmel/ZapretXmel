@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="ceramic" data-mode="light" data-accent="0" data-card-style="raised">
+<html lang="ru" data-theme="ceramic" data-mode="dark" data-accent="0" data-card-style="raised">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ZapretXmel — Матовая Керамика &amp; Швейцарский Титан</title>
+  <script src="theme-init.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,7 +19,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5L5 19"/><circle cx="12" cy="12" r="9" stroke-opacity="0.38"/></svg>
           </div>
           <span class="brand-t">ZapretXmel</span>
-          <span class="brand-v tabular" id="brand-version">1.0.0</span>
+          <span class="brand-v tabular" id="brand-version">1.1.2</span>
         </div>
 
         <!-- Live Telemetry Strip (visible in Titanium theme) -->
@@ -208,6 +209,20 @@
                 </div>
               </div>
 
+              <!-- AI DNS & YOUTUBE WS (v1.1.2) -->
+              <div class="v112-strip" id="cer-v112-strip">
+                <div class="v112-row">
+                  <div class="v112-aidns-info">
+                    <button class="btn btn-sm aidns-btn" id="cer-ai-dns-btn" type="button">AI DNS: выкл</button>
+                    <span class="list-sub" id="cer-ai-dns-detail">Отключён</span>
+                  </div>
+                  <div class="v112-ytws-wrap" id="cer-yt-ws-wrap" hidden>
+                    <span class="field-inline-label">YouTube WS:</span>
+                    <div class="seg" id="cer-yt-ws-seg" role="group" aria-label="Режим YouTube WS"></div>
+                  </div>
+                </div>
+              </div>
+
               <div class="strat-head">
                 <span>Быстрый выбор стратегии</span>
                 <div class="strat-head-actions">
@@ -317,6 +332,20 @@
                   </label>
                 </div>
                 <select class="zx-select compact" id="tit-vpn-target" aria-label="Цель VPN"></select>
+              </div>
+
+              <!-- AI DNS & YOUTUBE WS (v1.1.2) -->
+              <div class="v112-strip compact" id="tit-v112-strip">
+                <div class="v112-row">
+                  <div class="v112-aidns-info">
+                    <button class="btn btn-sm aidns-btn" id="tit-ai-dns-btn" type="button">AI DNS: ВЫКЛ</button>
+                    <span class="list-sub" id="tit-ai-dns-detail">Отключён</span>
+                  </div>
+                  <div class="v112-ytws-wrap" id="tit-yt-ws-wrap" hidden>
+                    <span class="field-inline-label">YT WS:</span>
+                    <div class="seg" id="tit-yt-ws-seg" role="group" aria-label="Режим YouTube WS"></div>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -443,6 +472,10 @@
               <label class="check-row">
                 <input type="checkbox" id="chk-autopick-early">
                 <span>Остановиться на первой, где работает всё, и включить её</span>
+              </label>
+              <label class="check-row" id="autopick-adaptive-wrap" hidden>
+                <input type="checkbox" id="chk-autopick-adaptive">
+                <span>Дополнительный поиск (расширенный подбор)</span>
               </label>
               <div class="action-cluster">
                 <button class="btn primary" id="btn-autopick-start" type="button">Запустить подбор</button>
@@ -611,6 +644,15 @@
                 <button class="btn primary" id="btn-record-save" type="button">Сохранить запись</button>
               </div>
             </div>
+          </section>
+
+          <!-- GAMING PRESETS (v1.1.2) -->
+          <section class="panel-card stack-sm" id="gaming-presets-card" hidden>
+            <div class="row-between">
+              <div class="list-title">Готовые игровые профили</div>
+              <span class="list-sub">Добавляются в список, включаются отдельно</span>
+            </div>
+            <div class="gaming-presets-wrap" id="gaming-presets-list"></div>
           </section>
 
           <!-- MY PROFILES LIST & INSPECTOR -->
@@ -1389,7 +1431,17 @@
       <h2 id="help-modal-title">Как пользоваться</h2>
       <button class="wbtn" data-close-modal="help-modal" type="button" aria-label="Закрыть">×</button>
     </div>
+    <div class="seg" id="help-tabs" hidden>
+      <button class="seg-btn active" id="help-tab-faq" type="button">Быстрый старт и FAQ</button>
+      <button class="seg-btn" id="help-tab-guide" type="button">Путеводитель</button>
+    </div>
     <div class="modal-scroll stack-sm" id="help-accordion"></div>
+    <div class="modal-scroll stack-sm" id="help-guide-pane" hidden>
+      <div class="input-well">
+        <input type="search" id="help-guide-search" placeholder="Поиск по путеводителю (название или ключевые слова)…">
+      </div>
+      <div class="stack-sm" id="help-guide-list"></div>
+    </div>
     <div class="pane-footer-actions between">
       <div class="action-cluster">
         <button class="btn btn-sm" id="btn-help-forum" type="button">Не нашли ответа? Спросите на форуме</button>

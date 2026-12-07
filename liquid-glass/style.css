@@ -428,17 +428,96 @@ html[data-color-mode="light"] .global-banner.warn {
   to { transform: rotate(360deg); }
 }
 
-/* Navigation Pill */
+/* Navigation Pill (Priority+) */
 .nav-pill {
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  position: relative;
+  overflow: visible;
   justify-content: space-between;
   padding: 4px 6px;
   gap: 2px;
 }
-.nav-pill::-webkit-scrollbar { display: none; }
+.nav-pill.has-overflow {
+  justify-content: flex-start;
+}
+.nav-item.nav-hidden {
+  display: none !important;
+}
+.nav-more-wrap {
+  position: relative;
+  display: none;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.nav-more-wrap.visible {
+  display: inline-flex;
+  align-items: center;
+}
+.nav-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav-more-menu {
+  z-index: 90;
+  min-width: 200px;
+  max-height: min(64vh, 420px);
+  overflow-y: auto;
+}
+.nav-more-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 8px 11px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms, color 140ms;
+}
+.nav-more-item:hover,
+.nav-more-item:focus-visible {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+  outline: none;
+}
+html[data-color-mode="light"] .nav-more-item:hover,
+html[data-color-mode="light"] .nav-more-item:focus-visible {
+  background: rgba(16, 36, 30, 0.07);
+}
+.nav-more-item.active {
+  background: var(--accent-glow-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .nav-pill.narrow-mode {
+    padding: 4px;
+  }
+  .nav-pill.narrow-mode .nav-more-wrap {
+    width: 100%;
+    margin-left: 0;
+  }
+  .nav-pill.narrow-mode .nav-more-btn {
+    width: 100%;
+    justify-content: space-between;
+    padding: 7px 12px;
+  }
+  .nav-pill.narrow-mode .nav-more-menu {
+    left: 0;
+    right: 0;
+    min-width: 100%;
+    max-width: 100%;
+  }
+}
 
 .nav-item {
   position: relative;
@@ -509,8 +588,9 @@ html[data-color-mode="light"] .util-link:hover { background: rgba(16, 36, 30, 0.
   transition: background 150ms, color 150ms, transform 120ms;
   flex-shrink: 0;
 }
-.win-btn:hover { background: rgba(255, 255, 255, 0.11); color: var(--text-primary); }
-html[data-color-mode="light"] .win-btn:hover { background: rgba(16, 36, 30, 0.08); }
+.win-btn:hover { background: rgba(255, 255, 255, 0.15); color: var(--text-primary); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
+html[data-color-mode="light"] .win-btn:hover { background: rgba(16, 36, 30, 0.10); box-shadow: inset 0 0 0 1px rgba(16, 36, 30, 0.14); }
+.win-btn:focus-visible { outline: 2px solid var(--accent-300); outline-offset: 2px; }
 .win-btn:active { transform: scale(0.94); }
 .win-btn.close:hover { background: rgba(255, 92, 110, 0.28); color: #ffb3bc; }
 html[data-color-mode="light"] .win-btn.close:hover { background: rgba(198, 40, 66, 0.14); color: #9c1a30; }
@@ -597,7 +677,7 @@ body.api-connected .preview-win-btn {
   min-width: 0;
 }
 
-/* Right Fluted / Reeded Glass Panel */
+/* Right Smoked / Atmospheric Glass Panel */
 .panel-right {
   position: relative;
   border-radius: var(--r-panel);
@@ -607,16 +687,9 @@ body.api-connected .preview-win-btn {
   gap: 14px;
   background-color: var(--flute-base);
   background-image:
-    repeating-linear-gradient(
-      90deg,
-      var(--flute-hi) 0px,
-      rgba(255, 255, 255, 0.02) 4px,
-      var(--flute-lo) 9px,
-      rgba(0, 0, 0, 0.14) 13px,
-      var(--flute-hi) 17px
-    ),
-    radial-gradient(70% 55% at 35% 42%, var(--flute-cool), transparent 70%),
-    radial-gradient(65% 55% at 72% 58%, var(--flute-warm), transparent 72%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, transparent 26%),
+    radial-gradient(75% 60% at 30% 35%, var(--flute-cool), transparent 72%),
+    radial-gradient(70% 58% at 75% 62%, var(--flute-warm), transparent 74%);
   border: 1px solid var(--glass-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
@@ -624,6 +697,16 @@ body.api-connected .preview-win-btn {
     0 20px 50px rgba(0, 0, 0, 0.42);
   overflow: hidden;
   min-width: 0;
+}
+html[data-color-mode="light"] .panel-right {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, transparent 28%),
+    radial-gradient(75% 60% at 30% 35%, var(--flute-cool), transparent 72%),
+    radial-gradient(70% 58% at 75% 62%, var(--flute-warm), transparent 74%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    inset 0 0 28px rgba(15, 32, 28, 0.06),
+    0 18px 42px rgba(15, 32, 28, 0.12);
 }
 
 /* Inner Smoked Glass Card */
@@ -2612,6 +2695,144 @@ html[data-floating-toasts="off"] .toast-stack { display: none; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* v1.1.2 Additions (AI DNS, YouTube WS, Gaming Presets, HTTP/3, Help Guide) */
+.corner-pill-btn.on-aidns {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  background: var(--accent-glow-soft);
+}
+.corner-pill-btn.on-aidns .corner-dot {
+  background: var(--accent-300);
+  box-shadow: 0 0 8px var(--accent-300);
+}
+.corner-pill-btn.is-unavailable {
+  opacity: 0.65;
+}
+.yt-ws-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-border);
+}
+html[data-color-mode="light"] .yt-ws-strip {
+  background: rgba(255, 255, 255, 0.56);
+}
+.yt-ws-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.gaming-presets-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--glass-border-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms, border-color 140ms, transform 120ms;
+}
+html[data-color-mode="light"] .preset-chip {
+  background: rgba(255, 255, 255, 0.72);
+}
+.preset-chip:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-glow-soft);
+}
+.preset-chip.added {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+.preset-chip-badge {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--accent-glow-soft);
+  color: var(--accent-text);
+}
+.http3-box {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-border);
+  font-size: 11.5px;
+}
+.http3-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-text);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.http3-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-left: 6px;
+}
+.http3-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.http3-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.help-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.guide-search {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.guide-article {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.04);
+  margin-bottom: 8px;
+}
+.guide-article h4 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+.guide-md p, .guide-md li {
+  margin: 4px 0;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.guide-md ul {
+  margin: 4px 0 4px 18px;
+  padding: 0;
 }
 
 /* Windows High Contrast Mode */

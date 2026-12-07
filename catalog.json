@@ -2,8 +2,97 @@
   "schema": 1,
   "packages": {
     "console": "c08a8c5d102200537c034f51a25af7c273795f2d8675b6265a3da729c1725f5d",
-    "ceramic-titanium": "8a32e85ca697dad17b9116cc5159eebbc7d3c9248fce77e3bcb25c6f02c4097a",
-    "like-nothing-os": "4ca9e50c02944c9039f4df58068e4383cfb2c14bdeb10c2eed462448a2fb4baa",
-    "liquid-glass": "5827b1a5ea517fd915557e0f1910f761974ee3dd23b7e384fde8c18015da6342"
+    "ceramic-titanium": "a02bb01ff69c6f7e16ba32a70070368363f7d0dda2460cfaa4b58df4296f336b",
+    "like-nothing-os": "91dd62800a71252d2f22103f7e63560081dff2048c7771791abb6e9cd77a8b13",
+    "liquid-glass": "79dfe3d1b71a2bec5d2d182d67fa6b4c39b9f6221e69995454852afee98833ee"
+  },
+  "previews": {
+    "ceramic-titanium": {
+      "title": "Матовая Керамика & Швейцарский Титан",
+      "author": "Zanvex",
+      "description": "Два настроения в одной оболочке: спокойная «Матовая Керамика» с верхними вкладками и более строгий «Швейцарский Титан» с боковой панелью и телеметрией. Оба режима работают в светлой и тёмной теме, есть 6 акцентных цветов и мини-окно. Внутри всё под рукой: обход, AI DNS, переключатель YouTube WS, подбор с HTTP/3, готовые игровые профили, списки, Telegram-прокси, диагностика и путеводитель с поиском.",
+      "minimum": "1.1.2",
+      "accent": "#4E9A7E",
+      "screenshots": [
+        {
+          "file": "overview.png",
+          "sha256": "80187ea0c50792de620cbc475c0812dfea4424719c16eda254a17bfbc20e90ce"
+        },
+        {
+          "file": "strategies.png",
+          "sha256": "472f86cea0a86a27f43db3d7fbee06112ffb9d7d357c448e118a74bc62c4f064"
+        },
+        {
+          "file": "autopick.png",
+          "sha256": "e9060dcb338d51aff3089b2bff8d8a2b4e14999b15ed3d8f740d8c5bda23bbbc"
+        },
+        {
+          "file": "profiles.png",
+          "sha256": "647f65be91ddedcf48f556a3c8cfa9ee4aac70b07101e31c9740fc8ce2bd7970"
+        },
+        {
+          "file": "narrow.png",
+          "sha256": "38ffc98cf407827bf1cf709248a3a1a876754eb9a3f3ecbbdcbe490865265c74"
+        }
+      ]
+    },
+    "like-nothing-os": {
+      "title": "Like Nothing OS",
+      "author": "Zanvex",
+      "description": "Оболочка в духе Nothing OS с четырьмя подтемами: «Матовый обсидиан», «Flip tabl» с перекидными счётчиками, «Японская шторка» с нижней док-панелью и «Чертёжный e-link». Каждая работает в тёмной и светлой палитре. Поддерживаются AI DNS, режимы YouTube WS, расширенный подбор с HTTP/3, игровые профили, списки, Telegram-прокси, диагностика, путеводитель с поиском и компактный режим для узких окон.",
+      "minimum": "1.1.2",
+      "accent": "#E03A2E",
+      "screenshots": [
+        {
+          "file": "overview.png",
+          "sha256": "33171ab90f7ba5f123096364c423fd4c7d55c29ce3c46ae939d67e21cf2cf2f6"
+        },
+        {
+          "file": "strategies.png",
+          "sha256": "1f316cac21527af22fa0b9d50cb8778b7214e2c4eede990d8d23745adc798f72"
+        },
+        {
+          "file": "autopick.png",
+          "sha256": "12de1f41108a9923d1ba23c1ba1aaecebdc578d4c9fa06800fd4c09d9d3ce2bf"
+        },
+        {
+          "file": "profiles.png",
+          "sha256": "7e24bb00cffd336b6a0f5c21e7fd0c16892ff9a1850f8ff22a64fdf9a5fcadc0"
+        },
+        {
+          "file": "narrow.png",
+          "sha256": "acc3c1836ad2dd1595a0406cc3cd89a161744eb5484142437f7f8701b3a58c50"
+        }
+      ]
+    },
+    "liquid-glass": {
+      "title": "Liquid Glass",
+      "author": "Zanvex",
+      "description": "Полупрозрачный интерфейс с двумя живыми каплями на главном экране — при включении обхода и прокси Telegram они сливаются в одну. На выбор 5 цветовых тем (изумруд, янтарь, сапфир, рубин, серебро) в тёмном и светлом вариантах, плюс мини-окно. Умеет всё из 1.1.2: AI DNS, YouTube WS, готовые игровые профили, адаптивный подбор с HTTP/3, списки, диагностику, логи и путеводитель с поиском.",
+      "minimum": "1.1.2",
+      "accent": "#5AD7BE",
+      "screenshots": [
+        {
+          "file": "overview.png",
+          "sha256": "551480a9de4a680f220c3815cebf67befd5d31e48e723e61ac757c13d4aa2200"
+        },
+        {
+          "file": "strategies.png",
+          "sha256": "d9410dd12a673791748d1a99c194c075d14ff089670d2e95b0b0e419e206d676"
+        },
+        {
+          "file": "autopick.png",
+          "sha256": "957499a5e163be17f605665c3d358048dd78e191a27ceeabaa4703d547d15f77"
+        },
+        {
+          "file": "profiles.png",
+          "sha256": "08e0a265965de2b1f5dc5c36a9c5b5333d0c65f59465223906a5c8b1a0797a32"
+        },
+        {
+          "file": "narrow.png",
+          "sha256": "42bae85d1326cb1a83e47992de52b14cf25ac4a3d9a6564672e10a13f17158cc"
+        }
+      ]
+    }
   }
 }

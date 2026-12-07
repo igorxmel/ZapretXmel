@@ -1,11 +1,11 @@
 {
   "id": "ceramic-titanium",
   "title": "Матовая Керамика & Швейцарский Титан",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "appCompatibility": {
-    "minimum": "0.6.4",
-    "testedWith": "1.0.0"
+    "minimum": "1.1.2",
+    "testedWith": "1.1.2"
   },
   "features": {
     "state": true,
@@ -17,15 +17,15 @@
   "checks": {
     "state": {
       "steps": [
-        "Открыть оболочку Ceramic & Titanium в окне ZapretXmel и проверить экран «Обзор» в стилях «Керамика» и «Титан».",
-        "Убедиться, что отображаются служба Windows, число процессов winws, версия ядра, режим запуска, качество сети и блок паузы VPN."
+        "Открыть оболочку в ZapretXmel 1.1.2 и проверить на экране «Обзор» службу Windows, число winws, версию ядра, AI DNS и YouTube WS.",
+        "Проверить карточку «Состояние», блок паузы VPN и переключение меню на ширине 340×460 без горизонтального скролла."
       ],
       "expected": "Состояние ядра, службы, паузы при VPN и активных профилей синхронизировано с GET /api/v1/state и GET /api/v1/overview."
     },
     "strategies": {
       "steps": [
-        "Перейти во вкладку «Стратегии», отфильтровать список через поиск или чипы категорий и выбрать стратегию.",
-        "Нажать «В избранное ★» и «Только выбрать», а также проверить отображение секций перехвата в инспекторе."
+        "Открыть «Стратегии», отфильтровать список, выбрать стратегию и добавить в избранное.",
+        "На вкладке «Подбор» запустить подбор с «Дополнительным поиском» и раскрыть результаты HTTP/3."
       ],
       "expected": "Список загружен из GET /api/v1/strategies, детали из POST /api/v1/strategy-details, а выбор и избранное сохраняются без искажения имён."
     },
@@ -52,28 +52,29 @@
     }
   },
   "titlebar": {
-    "background": "#FAF9F6",
-    "foreground": "#1A1B1E",
-    "button": "#E6E2DA",
-    "accent": "#3F735E",
+    "background": "#181A1F",
+    "foreground": "#F2F4F8",
+    "button": "#24272F",
+    "accent": "#4E9A7E",
     "radius": 12
   },
   "dialogs": {
-    "background": "#EFECE6",
-    "header": "#FAF9F6",
-    "surface": "#FAF9F6",
-    "border": "#D9D4C9",
-    "foreground": "#1A1B1E",
-    "muted": "#585B63",
-    "accent": "#3F735E",
+    "background": "#16181D",
+    "header": "#1D2027",
+    "surface": "#232730",
+    "border": "#343A46",
+    "foreground": "#F2F4F8",
+    "muted": "#9AA2B1",
+    "accent": "#4E9A7E",
     "width": 520,
     "padding": 20,
     "buttonRadius": 11,
     "actionAlignment": "right"
   },
   "files": {
-    "index.html": "3522b9532d000dd3b6e1ce854485cfdf0cce82b48d968b05d64c3ec04d026d42",
-    "style.css": "0c359e65e2b2fb2cc0475fef5dc8ba6f06449e38b61645802ea8b0c3ca95a44f",
-    "app.js": "dfb1cabd6254ae2fd4ea93439633752d30775089a705a488f7bac84b5f4c78b5"
+    "index.html": "d47fc8aa15bdd227d4f188614f13ccfd62092ccd5db3fc12688fbce313a09502",
+    "style.css": "4d70ecbf38102331d8e3729ef418f32ae7ae85f1ac9795de9acf5956c9a2a979",
+    "app.js": "22b8cbcea153cac4d4d180fff64941a9b3993d790c7567f087829fd1f6fca7a1",
+    "theme-init.js": "ede695ae2eabb9be03d5afb8c72e164294234d103950257cf02e8be8d6bfce4f"
   }
 }

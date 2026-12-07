@@ -140,11 +140,12 @@
     connected: false,
     capabilities: {
       api: 1,
-      appVersion: '1.0.0',
+      appVersion: '1.1.2',
       get: new Set(),
       post: new Set(),
       nativeSections: new Set(),
       nativeCommands: new Set(),
+      extensions: new Set(),
     },
 
     initAuth() {
@@ -164,6 +165,10 @@
 
     hasPost(route) {
       return this.connected && this.capabilities.post.has(route);
+    },
+
+    hasExt(name) {
+      return this.connected && this.capabilities.extensions.has(name);
     },
 
     async request(method, route, body) {
@@ -313,8 +318,8 @@
   const state = {
     // Visual shell preferences
     shellStyle: 'ceramic', // 'ceramic' | 'titanium'
-    colorMode: 'light',    // 'light' | 'dark'
-    appTheme: 'light',     // 'light' | 'dark' | 'system'
+    colorMode: 'dark',     // 'light' | 'dark'
+    appTheme: 'system',    // 'light' | 'dark' | 'system'
     accent: 0,             // 0..5
     cardStyle: 'raised',
     animations: true,
@@ -326,7 +331,7 @@
     miniMode: false,
 
     // Runtime / Engine state
-    appVersion: '1.0.0',
+    appVersion: '1.1.2',
     corePresent: true,
     coreVersion: '1.10.3',
     bypassOn: false,
@@ -380,6 +385,11 @@
     autopickProgress: '',
     autopickStartedAt: 0,
     autopickReport: null,
+    autopickAdaptive: false,
+    aiDns: { readable: true, enabled: false, entries: 0, reached: [] },
+    youtubeWs: { mode: '', modes: [] },
+    gamingPresets: [],
+    helpGuide: [],
     autopickCanResume: false,
 
     // Lists
@@ -758,6 +768,121 @@
         )
       )
     );
+
+    // Priority+ overflow menu for top-tabs
+    const moreMenu = el('div', { className: 'dropdown-menu top-tabs-more-menu', id: 'top-tabs-more-menu', role: 'menu', hidden: true });
+    const moreBtn = el('button', {
+      className: 'top-tab top-tabs-more-btn',
+      id: 'top-tabs-more-btn',
+      type: 'button',
+      ariaHaspopup: 'menu',
+      ariaExpanded: 'false',
+      text: 'Ещё ▾',
+      onClick: (e) => {
+        e.stopPropagation();
+        const willOpen = moreMenu.hidden;
+        moreMenu.hidden = !willOpen;
+        moreBtn.setAttribute('aria-expanded', String(willOpen));
+      },
+    });
+    const moreWrap = el('div', { className: 'top-tabs-more-wrap', id: 'top-tabs-more-wrap' }, moreBtn, moreMenu);
+    topTabs.appendChild(moreWrap);
+    moreMenu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        moreMenu.hidden = true;
+        moreBtn.setAttribute('aria-expanded', 'false');
+        moreBtn.focus();
+      }
+    });
+    if (!topTabs.dataset.roBound) {
+      topTabs.dataset.roBound = '1';
+      if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layoutTopTabsPriority).observe(topTabs);
+      window.addEventListener('resize', layoutTopTabsPriority);
+      document.addEventListener('click', (e) => {
+        const m = $('top-tabs-more-menu');
+        const w = $('top-tabs-more-wrap');
+        if (m && !m.hidden && w && !w.contains(e.target)) {
+          m.hidden = true;
+          const b = $('top-tabs-more-btn');
+          if (b) b.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+    layoutTopTabsPriority();
+  }
+
+  function layoutTopTabsPriority() {
+    const topTabs = $('top-tabs');
+    const moreWrap = $('top-tabs-more-wrap');
+    const moreBtn = $('top-tabs-more-btn');
+    const moreMenu = $('top-tabs-more-menu');
+    if (!topTabs || !moreWrap || !moreBtn || !moreMenu) return;
+    if (getComputedStyle(topTabs).display === 'none') return;
+
+    const tabs = Array.from(topTabs.querySelectorAll('.top-tab[data-nav]'));
+    const isNarrow = window.innerWidth <= 480;
+    const activeItem = NAV_ITEMS.find((n) => n.id === state.tab) || NAV_ITEMS[0];
+
+    const fillMenu = (items, narrowMode) => {
+      clearEl(moreMenu);
+      let activeInside = false;
+      items.forEach((btn) => {
+        const id = btn.dataset.nav;
+        const isAct = id === state.tab;
+        if (isAct) activeInside = true;
+        moreMenu.appendChild(
+          el('button', {
+            className: `dropdown-item${isAct ? ' active' : ''}`,
+            type: 'button',
+            role: 'menuitem',
+            text: btn.textContent.trim(),
+            onClick: () => {
+              moreMenu.hidden = true;
+              moreBtn.setAttribute('aria-expanded', 'false');
+              switchTab(id);
+            },
+          })
+        );
+      });
+      moreBtn.textContent = narrowMode
+        ? `☰ ${activeItem.label} ▾`
+        : (activeInside ? `${activeItem.label} ▾` : 'Ещё ▾');
+      moreBtn.classList.toggle('active', !narrowMode && activeInside);
+    };
+
+    if (isNarrow) {
+      tabs.forEach((t) => t.classList.add('nav-hidden'));
+      moreWrap.classList.add('visible');
+      fillMenu(tabs, true);
+      return;
+    }
+
+    tabs.forEach((t) => t.classList.remove('nav-hidden'));
+    moreWrap.classList.remove('visible');
+    const availW = topTabs.clientWidth - 44;
+    if (availW <= 0) return;
+
+    const totalW = tabs.reduce((s, t) => s + t.offsetWidth + 2, 0);
+    if (totalW <= availW) {
+      fillMenu([], false);
+      return;
+    }
+
+    moreWrap.classList.add('visible');
+    const moreW = Math.max(moreWrap.offsetWidth || 84, 84) + 8;
+    const hidden = [];
+    let usedW = 0;
+    tabs.forEach((t) => {
+      const w = t.offsetWidth + 2;
+      if (usedW + w + moreW <= availW) {
+        usedW += w;
+      } else {
+        t.classList.add('nav-hidden');
+        hidden.push(t);
+      }
+    });
+    if (!hidden.length) moreWrap.classList.remove('visible');
+    fillMenu(hidden, false);
   }
 
   function switchTab(tabId) {
@@ -768,6 +893,7 @@
     document.querySelectorAll('[data-nav]').forEach((n) => {
       n.classList.toggle('active', n.dataset.nav === tabId);
     });
+    layoutTopTabsPriority();
     document.querySelectorAll('.view-panel').forEach((p) => {
       p.classList.toggle('active', p.dataset.view === tabId);
     });
@@ -962,6 +1088,53 @@
     $('cer-all-strats-label').textContent = `Все ${state.strategies.length}`;
     $('tit-all-strats-label').textContent = `ВСЕ ${state.strategies.length}`;
     renderQuickStrategies();
+
+    // v1.1.2 AI DNS & YouTube WS
+    const canAiDns = !api.connected || api.hasGet('ai-dns');
+    [$('cer-ai-dns-btn'), $('tit-ai-dns-btn')].forEach((b) => {
+      if (!b) return;
+      b.hidden = !canAiDns;
+      b.classList.toggle('is-on', Boolean(state.aiDns.readable && state.aiDns.enabled));
+      b.classList.toggle('is-unavailable', !state.aiDns.readable);
+      b.disabled = state.busy;
+      b.textContent = !state.aiDns.readable
+        ? 'AI DNS: нет прав'
+        : (state.aiDns.enabled ? 'AI DNS: ВКЛ' : 'AI DNS: ВЫКЛ');
+      b.title = state.aiDns.readable
+        ? 'Управление записями AI DNS в системном hosts'
+        : 'hosts недоступен — нужны права администратора';
+    });
+    const reached = Array.isArray(state.aiDns.reached) ? state.aiDns.reached : [];
+    const aiDetailText = !state.aiDns.readable
+      ? 'hosts недоступен (нужны права администратора)'
+      : state.aiDns.enabled
+        ? (`Включён${state.aiDns.entries > 0 ? ` · записей: ${state.aiDns.entries}` : ''}${reached.length ? ` · HTTPS OK: ${reached.join(', ')}` : ''}`)
+        : (state.aiDns.entries > 0 || reached.length
+          ? `Выключен · посл. проверка: ${state.aiDns.entries} зап.${reached.length ? ` (${reached.join(', ')})` : ''}`
+          : 'Выключен');
+    if ($('cer-ai-dns-detail')) $('cer-ai-dns-detail').textContent = aiDetailText;
+    if ($('tit-ai-dns-detail')) $('tit-ai-dns-detail').textContent = aiDetailText;
+
+    const modes = Array.isArray(state.youtubeWs.modes) ? state.youtubeWs.modes : [];
+    const showYt = modes.length > 0 && (!api.connected || api.hasGet('youtube-ws'));
+    [['cer-yt-ws-wrap', 'cer-yt-ws-seg'], ['tit-yt-ws-wrap', 'tit-yt-ws-seg']].forEach(([wrapId, segId]) => {
+      const wrap = $(wrapId);
+      const seg = $(segId);
+      if (!wrap || !seg) return;
+      wrap.hidden = !showYt;
+      if (showYt) {
+        clearEl(seg);
+        modes.forEach((m) => {
+          seg.appendChild(el('button', {
+            type: 'button',
+            className: `seg-btn${state.youtubeWs.mode === m ? ' active' : ''}`,
+            text: m,
+            disabled: state.busy,
+            onClick: () => setYoutubeWsMode(m),
+          }));
+        });
+      }
+    });
 
     // Quick check verdict
     renderQuickCheckBox();
@@ -1286,6 +1459,14 @@
     );
 
     $('chk-autopick-early').checked = Boolean(state.appSettings.autopickStopEarly);
+    const adaptiveWrap = $('autopick-adaptive-wrap');
+    const adaptiveChk = $('chk-autopick-adaptive');
+    const showAdaptive = !state.autopickDpiMode && (!api.connected || api.hasExt('adaptive-autopick'));
+    if (adaptiveWrap && adaptiveChk) {
+      adaptiveWrap.hidden = !showAdaptive;
+      adaptiveChk.checked = Boolean(state.autopickAdaptive);
+      adaptiveChk.disabled = state.autopickRunning || state.autopickDpiMode;
+    }
     $('btn-autopick-start').hidden = state.autopickRunning;
     $('btn-autopick-cancel').hidden = !state.autopickRunning;
     $('btn-autopick-resume').hidden = state.autopickRunning || !state.autopickCanResume;
@@ -1316,10 +1497,35 @@
       );
     } else {
       scores.forEach((row) => {
+        const nameCell = el('td', { className: 'mono' },
+          el('div', { text: row.baseline ? 'Без обхода (база)' : row.name })
+        );
+        const http3List = Array.isArray(row.http3) ? row.http3 : [];
+        if (http3List.length && (!api.connected || api.hasExt('autopick-http3'))) {
+          const okCnt = http3List.filter((h) => h && h.ok).length;
+          const detailsEl = el('div', { className: 'http3-list', hidden: true });
+          http3List.forEach((h) => {
+            detailsEl.appendChild(el('div', { className: 'http3-row' },
+              el('span', { text: `${h.ok ? '✓' : '✕'} ${h.service || h.target || 'HTTP/3'}${h.detail || h.reason ? ` (${h.detail || h.reason})` : ''}` }),
+              el('span', { className: 'tabular', text: typeof h.elapsedMs === 'number' ? `${Math.round(h.elapsedMs)} мс` : '' })
+            ));
+          });
+          const toggleBtn = el('button', {
+            type: 'button',
+            className: 'http3-toggle',
+            text: `HTTP/3: ${okCnt}/${http3List.length} ▾`,
+            onClick: () => { detailsEl.hidden = !detailsEl.hidden; },
+          });
+          nameCell.appendChild(el('div', { className: 'http3-box' },
+            toggleBtn,
+            el('span', { className: 'http3-note', text: 'не влияет на выбор победителя' }),
+            detailsEl
+          ));
+        }
         const tr = el('tr', {
           className: row.baseline ? 'baseline-row' : (rep.best && row.name === rep.best ? 'winner-row' : ''),
         },
-        el('td', { className: 'mono', text: row.baseline ? 'Без обхода (база)' : row.name }),
+        nameCell,
         el('td', { text: row.servicesLabel || (row.ok > 0 ? 'Основные' : '—') }),
         el('td', { className: 'num', text: String(row.ok ?? 0) }),
         el('td', { className: 'num', text: String(row.error ?? 0) }),
@@ -1461,6 +1667,31 @@
      12. RENDER: PROFILES
      ========================================================================= */
   function renderProfilesView() {
+    // Gaming presets (v1.1.2)
+    const gpCard = $('gaming-presets-card');
+    const gpList = $('gaming-presets-list');
+    if (gpCard && gpList) {
+      const presets = Array.isArray(state.gamingPresets) ? state.gamingPresets : [];
+      const showGp = presets.length > 0 && (!api.connected || api.hasGet('gaming-profiles'));
+      gpCard.hidden = !showGp;
+      if (showGp) {
+        clearEl(gpList);
+        const existing = new Set(state.profiles.map((p) => p.name));
+        presets.forEach((presetName) => {
+          const added = existing.has(presetName);
+          gpList.appendChild(el('button', {
+            type: 'button',
+            className: `preset-chip${added ? ' added' : ''}`,
+            disabled: state.busy,
+            onClick: () => addGamingPreset(presetName),
+          },
+            el('span', { text: presetName }),
+            el('span', { className: 'preset-chip-badge', text: added ? 'Добавлен' : '+ Добавить' })
+          ));
+        });
+      }
+    }
+
     // Record apps select
     const appSel = $('record-app-select');
     const prevApp = appSel.value;
@@ -1881,6 +2112,7 @@
         post: new Set(caps.post || []),
         nativeSections: new Set(caps.nativeSections || []),
         nativeCommands: new Set(caps.nativeCommands || []),
+        extensions: new Set(caps.extensions || []),
       };
       state.appVersion = api.capabilities.appVersion;
       document.body.classList.add('api-connected');
@@ -1900,6 +2132,26 @@
       if (api.hasGet('overview')) {
         const ov = await api.get('overview');
         applyOverviewPayload(ov);
+      }
+      if (api.hasGet('ai-dns')) {
+        try {
+          const ad = await api.get('ai-dns');
+          state.aiDns.readable = Boolean(ad.readable);
+          state.aiDns.enabled = Boolean(ad.enabled);
+        } catch { /* ignore */ }
+      }
+      if (api.hasGet('youtube-ws')) {
+        try {
+          const yw = await api.get('youtube-ws');
+          state.youtubeWs.mode = yw.mode || '';
+          state.youtubeWs.modes = Array.isArray(yw.modes) ? yw.modes : [];
+        } catch { /* ignore */ }
+      }
+      if (api.hasGet('gaming-profiles')) {
+        try {
+          const gp = await api.get('gaming-profiles');
+          if (Array.isArray(gp.presets)) state.gamingPresets = gp.presets;
+        } catch { /* ignore */ }
       }
       if (api.hasGet('strategies')) {
         const strats = await api.get('strategies');
@@ -1921,6 +2173,7 @@
         const app = await api.get('appearance');
         state.appTheme = app.theme || 'system';
         state.colorMode = resolveColorMode(state.appTheme);
+        saveLocalPrefs();
         state.cardStyle = app.cardStyle || 'raised';
         state.animations = Boolean(app.animations);
         state.smoothPages = Boolean(app.smoothPages);
@@ -2235,7 +2488,11 @@
 
     if (api.connected && api.hasPost('start-autopick')) {
       try {
-        await api.post('start-autopick', mode === 'dpi' ? { mode: 'dpi' } : { mode: 'services', services });
+        const payload = mode === 'dpi' ? { mode: 'dpi' } : { mode: 'services', services };
+        if (mode === 'services' && api.hasExt('adaptive-autopick') && state.autopickAdaptive) {
+          payload.adaptive = true;
+        }
+        await api.post('start-autopick', payload);
         pollAutopickLoop();
       } catch {
         state.autopickRunning = false;
@@ -2403,6 +2660,88 @@
       state.catalogPreview = entry;
     }
     renderCatalogModal();
+  }
+
+  async function toggleAiDns() {
+    if (!state.aiDns.readable) {
+      showToast('hosts недоступен — нужны права администратора');
+      return;
+    }
+    const wanted = !state.aiDns.enabled;
+    if (api.connected && api.hasPost('set-ai-dns')) {
+      setBusy(true, wanted ? 'Включение AI DNS…' : 'Отключение AI DNS…');
+      try {
+        const res = await api.post('set-ai-dns', { enabled: wanted });
+        if (res && res.operationId) {
+          const op = await api.pollOperation(res.operationId, 'AI DNS…');
+          if (op && op.state === 'done') {
+            if (typeof op.enabled === 'boolean') state.aiDns.enabled = op.enabled;
+            if (typeof op.entries === 'number') state.aiDns.entries = op.entries;
+            if (Array.isArray(op.reached)) state.aiDns.reached = op.reached;
+            showToast(state.aiDns.enabled ? 'AI DNS включён' : 'AI DNS отключён');
+          } else if (op && op.state === 'cancelled') {
+            showToast('Изменение AI DNS отменено');
+          }
+        }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        setBusy(false);
+        await refreshAllFromApi();
+      }
+      return;
+    }
+    state.aiDns.enabled = wanted;
+    state.aiDns.entries = wanted ? 18 : 0;
+    state.aiDns.reached = wanted ? ['chatgpt.com', 'claude.ai', 'gemini.google.com'] : [];
+    renderDashboard();
+    showToast(wanted ? 'AI DNS включён (демо)' : 'AI DNS отключён (демо)');
+  }
+
+  async function setYoutubeWsMode(mode) {
+    if (mode === state.youtubeWs.mode) return;
+    if (api.connected && api.hasPost('set-youtube-ws')) {
+      setBusy(true, 'Смена режима YouTube WS…');
+      try {
+        const res = await api.post('set-youtube-ws', { mode });
+        state.youtubeWs.mode = res.mode || mode;
+        if (Array.isArray(res.modes)) state.youtubeWs.modes = res.modes;
+        showToast(state.bypassOn ? `YouTube WS: ${state.youtubeWs.mode}. Перезапустите обход для применения` : `YouTube WS: ${state.youtubeWs.mode}`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        setBusy(false);
+        renderDashboard();
+      }
+      return;
+    }
+    state.youtubeWs.mode = mode;
+    renderDashboard();
+    showToast(state.bypassOn ? `YouTube WS: ${mode}. Перезапустите обход для применения` : `YouTube WS: ${mode}`);
+  }
+
+  async function addGamingPreset(presetName) {
+    if (api.connected && api.hasPost('add-gaming-profile')) {
+      setBusy(true, `Добавление профиля «${presetName}»…`);
+      try {
+        const res = await api.post('add-gaming-profile', { name: presetName });
+        await refreshProfilesFromApi();
+        state.selectedProfileName = (res && res.name) || presetName;
+        renderProfilesView();
+        showToast(`Профиль «${state.selectedProfileName}» добавлен (включается отдельно)`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (!state.profiles.some((p) => p.name === presetName)) {
+      state.profiles.unshift({ name: presetName, active: false, summary: 'Готовый игровой профиль' });
+    }
+    state.selectedProfileName = presetName;
+    renderProfilesView();
+    showToast(`Профиль «${presetName}» добавлен (включается отдельно)`);
   }
 
   async function refreshProfilesFromApi() {
@@ -2688,6 +3027,7 @@
     if ('theme' in patch) {
       state.appTheme = patch.theme;
       state.colorMode = resolveColorMode(state.appTheme);
+      saveLocalPrefs();
     }
     if ('cardStyle' in patch) state.cardStyle = patch.cardStyle;
     if ('animations' in patch) state.animations = patch.animations;
@@ -2723,6 +3063,7 @@
       state.shellStyle = state.shellStyle === 'ceramic' ? 'titanium' : 'ceramic';
       applyVisualTokens(true);
       saveLocalPrefs();
+      requestAnimationFrame(layoutTopTabsPriority);
       showToast(`Стиль: ${state.shellStyle === 'ceramic' ? 'Матовая Керамика' : 'Швейцарский Титан'}`);
     };
     const toggleColorMode = () => {
@@ -2768,6 +3109,12 @@
     // Dashboard controls
     [$('cer-bypass-btn'), $('tit-bypass-btn'), $('mini-bypass-btn')].forEach((b) => b.addEventListener('click', toggleBypass));
     [$('cer-tg-btn'), $('tit-tg-btn'), $('mini-tg-btn')].forEach((b) => b.addEventListener('click', toggleTelegram));
+    [$('cer-ai-dns-btn'), $('tit-ai-dns-btn')].forEach((b) => { if (b) b.addEventListener('click', toggleAiDns); });
+    if ($('chk-autopick-adaptive')) {
+      $('chk-autopick-adaptive').addEventListener('change', (e) => {
+        state.autopickAdaptive = e.target.checked;
+      });
+    }
     [$('cer-apply-selected'), $('tit-apply-selected')].forEach((b) => b.addEventListener('click', () => applyAndEnableStrategy(state.selectedStrategy)));
     [$('cer-btn-repair'), $('tit-btn-repair')].forEach((b) => b.addEventListener('click', handleRepairClick));
 
@@ -3608,6 +3955,62 @@
     });
 
     // Help modal & global modal closers
+    const renderSafeMd = (mdText) => {
+      const frag = document.createDocumentFragment();
+      let ul = null;
+      const flush = () => { if (ul) { frag.appendChild(ul); ul = null; } };
+      for (const raw of String(mdText || '').split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line) { flush(); continue; }
+        if (line.startsWith('- ') || line.startsWith('* ')) {
+          if (!ul) ul = el('ul', {});
+          ul.appendChild(el('li', { text: line.slice(2).replace(/\*\*(.*?)\*\*/g, '$1') }));
+        } else {
+          flush();
+          frag.appendChild(el('p', { text: line.replace(/^#+\s*/, '').replace(/\*\*(.*?)\*\*/g, '$1') }));
+        }
+      }
+      flush();
+      return frag;
+    };
+    const renderHelpGuide = (query) => {
+      const list = $('help-guide-list');
+      if (!list) return;
+      clearEl(list);
+      const q = String(query || '').trim().toLowerCase();
+      const filtered = q
+        ? state.helpGuide.filter((a) => `${a.title || ''} ${a.keywords || ''}`.toLowerCase().includes(q))
+        : state.helpGuide;
+      if (!filtered.length) {
+        list.appendChild(el('div', { className: 'list-sub', text: 'Ничего не найдено по вашему запросу.' }));
+        return;
+      }
+      filtered.forEach((art) => {
+        const mdEl = el('div', { className: 'guide-md' });
+        mdEl.appendChild(renderSafeMd(art.markdown || ''));
+        list.appendChild(el('div', { className: 'guide-article' },
+          el('h4', { text: art.title || 'Статья' }),
+          mdEl
+        ));
+      });
+    };
+    if ($('help-guide-search')) {
+      $('help-guide-search').addEventListener('input', (e) => renderHelpGuide(e.target.value));
+    }
+    if ($('help-tab-faq') && $('help-tab-guide')) {
+      $('help-tab-faq').addEventListener('click', () => {
+        $('help-tab-faq').classList.add('active');
+        $('help-tab-guide').classList.remove('active');
+        $('help-accordion').hidden = false;
+        $('help-guide-pane').hidden = true;
+      });
+      $('help-tab-guide').addEventListener('click', () => {
+        $('help-tab-guide').classList.add('active');
+        $('help-tab-faq').classList.remove('active');
+        $('help-guide-pane').hidden = false;
+        $('help-accordion').hidden = true;
+      });
+    }
     $('btn-help').addEventListener('click', async () => {
       if (api.connected && api.hasGet('help-content')) {
         try {
@@ -3615,8 +4018,18 @@
           if (hc && hc.markdown) {
             state.helpItems = [{ q: 'Справка ZapretXmel', a: hc.markdown }];
           }
+          if (hc && Array.isArray(hc.guide)) {
+            state.helpGuide = hc.guide;
+          }
         } catch { /* ignore */ }
       }
+      const hasGuide = state.helpGuide.length > 0 && (!api.connected || api.hasExt('help-guide'));
+      if ($('help-tabs')) $('help-tabs').hidden = !hasGuide;
+      if ($('help-tab-faq')) $('help-tab-faq').classList.add('active');
+      if ($('help-tab-guide')) $('help-tab-guide').classList.remove('active');
+      $('help-accordion').hidden = false;
+      if ($('help-guide-pane')) $('help-guide-pane').hidden = true;
+      if (hasGuide) renderHelpGuide($('help-guide-search') ? $('help-guide-search').value : '');
       renderHelpAndReleases();
       openModal('help-modal');
     });

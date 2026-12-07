@@ -24,7 +24,7 @@
         </svg>
         <div class="brand-text">
           <div class="brand-name">Zapret<span class="xmel">Xmel</span></div>
-          <div class="brand-ver" id="brandVersion">версия 1.0.0</div>
+          <div class="brand-ver" id="brandVersion">версия 1.1.2</div>
         </div>
       </div>
 
@@ -67,7 +67,7 @@
     <header class="topbar">
       <div class="topbar-left">
         <div class="shtorka-brand-pill">
-          <span>ZAPRET</span><span class="xmel">XMEL</span><span class="ver" id="shtorkaBrandVer">V1.0.0</span>
+          <span>ZAPRET</span><span class="xmel">XMEL</span><span class="ver" id="shtorkaBrandVer">V1.1.2</span>
         </div>
         <div class="page-title-wrap">
           <h1 class="page-title" id="pageTitle">Обзор</h1>
@@ -245,6 +245,23 @@
                 <span class="kv-leader"></span>
                 <span class="kv-val muted" id="kvVpnStatus">не обнаружен</span>
               </div>
+              <div class="kv-row" id="kvAiDnsRow">
+                <span class="kv-key">AI DNS</span>
+                <span class="kv-leader"></span>
+                <span class="kv-val muted" id="kvAiDnsStatus">выключен</span>
+              </div>
+              <div class="muted text-xs hidden" id="kvAiDnsDetail"></div>
+            </div>
+
+            <!-- AI DNS & YouTube WS (v1.1.2) -->
+            <div class="v112-bar mt-12">
+              <div class="row-between">
+                <button type="button" class="btn btn-sm" id="btnAiDnsToggle">AI DNS: ВЫКЛ</button>
+                <div class="row hidden" id="ytWsWrap">
+                  <span class="muted text-xs">YouTube WS:</span>
+                  <div class="seg-tabs" id="ytWsSeg" role="group" aria-label="Режим YouTube WS"></div>
+                </div>
+              </div>
             </div>
 
             <!-- VPN Pause Controls -->
@@ -388,6 +405,10 @@
             <input type="checkbox" id="chkAutopickStopEarly">
             <span>Остановиться на первой, где работает всё, и включить её</span>
           </label>
+          <label class="zx-check mb-12 hidden" id="autopickAdaptiveWrap">
+            <input type="checkbox" id="chkAutopickAdaptive">
+            <span>Дополнительный поиск (расширенный подбор)</span>
+          </label>
 
           <div class="mono muted text-xs" id="autopickSummary">Выбрано сервисов: 4, проверок на стратегию: 8.</div>
         </div>
@@ -514,6 +535,14 @@
               <button type="button" class="btn hidden" id="btnProfileCancelRecord">Отменить запись</button>
             </div>
             <div class="mono muted mt-12" id="profileRecordStatus">Готово к записи трафика. Пойманных точек: 0.</div>
+          </div>
+
+          <div class="card hidden" id="gamingPresetsCard">
+            <div class="card-label">
+              <span>ГОТОВЫЕ ИГРОВЫЕ ПРОФИЛИ</span>
+              <span class="muted text-xs">включаются отдельно</span>
+            </div>
+            <div class="row wrap" id="gamingPresetsList"></div>
           </div>
 
           <div class="card">
