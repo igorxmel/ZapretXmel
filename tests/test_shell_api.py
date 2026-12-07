@@ -302,3 +302,118 @@ def test_shell_confirmation_uses_only_the_current_session_style(monkeypatch, app
     assert args[1] == "Кеш Discord"
     assert kwargs["action"] == "Очистить"
     assert kwargs.get("appearance", {}) == appearance
+
+def test_new_api_capabilities_keep_manifest_features():
+    actions = ShellActions(SimpleNamespace(controller=SimpleNamespace()))
+    caps = actions.capabilities({})
+    assert caps["features"] == list(shell_api.ui_packages.FEATURE_LABELS)
+    assert set(caps["extensions"]) >= {"adaptive-autopick", "autopick-http3"}
+    assert set(caps["get"]) >= {"ai-dns", "youtube-ws", "gaming-profiles"}
+    assert set(caps["post"]) >= {"set-ai-dns", "set-youtube-ws", "add-gaming-profile"}
+
+
+def test_autopick_http3_is_reported_separately():
+    from app.core.probe.autopick import StrategyScore
+    from app.core.probe.services import CheckResult, ServiceResult
+
+    score = StrategyScore("tested", ok=1, services=[
+        ServiceResult("YouTube", http3=CheckResult("HTTP/3", False, target="youtube.com")),
+        ServiceResult("Other"),
+    ])
+    report = SimpleNamespace(
+        mode="services", cancelled=False, timings={}, best=score, scores=[score],
+    )
+    view = SimpleNamespace(
+        _report=report, _start_button=SimpleNamespace(isEnabled=lambda: True),
+        _status=SimpleNamespace(text=lambda: ""),
+    )
+    actions = ShellActions(SimpleNamespace(
+        controller=SimpleNamespace(picking=False), views={"autopick": view},
+    ))
+    result = actions.autopick({})["report"]
+    assert result["best"] == "tested" and result["scores"][0]["ok"] == 1
+    assert result["scores"][0]["http3"] == [{
+        "service": "YouTube", "target": "youtube.com", "ok": False,
+        "detail": "", "reason": "", "elapsedMs": 0.0,
+    }]
+
+
+def test_shell_youtube_ws_checks_supported_modes():
+    status = SimpleNamespace(youtube_ws_mode="off", youtube_ws_modes=("off", "auto"))
+
+    def set_mode(mode):
+        status.youtube_ws_mode = mode
+        return True
+
+    actions = ShellActions(SimpleNamespace(controller=SimpleNamespace(
+        status=status, set_youtube_ws_mode=set_mode,
+    )))
+    assert actions.set_youtube_ws({"mode": "auto"}) == {"mode": "auto", "modes": ["off", "auto"]}
+    with pytest.raises(ApiError) as invalid:
+        actions.set_youtube_ws({"mode": "custom"})
+    assert invalid.value.status == 400
+    status.youtube_ws_modes = ()
+    with pytest.raises(ApiError) as unavailable:
+        actions.set_youtube_ws({"mode": "auto"})
+    assert unavailable.value.status == 409
+
+
+def test_shell_gaming_preset_returns_saved_profile_name(tmp_path, monkeypatch):
+    core = shell_api.appprofile
+    monkeypatch.setattr(core, "profiles_dir", lambda: tmp_path)
+    monkeypatch.setattr(core, "schedule_gaming_refresh", lambda: None)
+    actions = ShellActions(SimpleNamespace(controller=SimpleNamespace()))
+    preset = core.STEAM_PROFILE_NAME
+    assert preset in actions.gaming_profiles({})["presets"]
+    first = actions.add_gaming_profile({"name": preset})
+    assert actions.add_gaming_profile({"name": preset}) == first
+    assert [profile.name for profile in core.load_all()] == [first["name"]]
+
+
+def test_shell_ai_dns_confirmation_and_result(monkeypatch):
+    callbacks, changes = [], []
+    monkeypatch.setattr(shell_api, "QTimer", SimpleNamespace(
+        singleShot=lambda _delay, fn: callbacks.append(fn),
+    ))
+    monkeypatch.setattr(shell_api.hosts, "status", lambda: SimpleNamespace(readable=True))
+    monkeypatch.setattr(shell_api.hosts, "ai_enabled", lambda: False)
+
+    def set_enabled(enabled):
+        changes.append(enabled)
+        return 2, ("chatgpt.com",)
+
+    monkeypatch.setattr(shell_api.ai_dns, "set_enabled", set_enabled)
+    monkeypatch.setattr(ShellActions, "_run_shell_job", staticmethod(
+        lambda notify, run, _error: notify(state="done", **run()),
+    ))
+    window = SimpleNamespace(
+        controller=SimpleNamespace(picking=False, require_core_admin=lambda: True),
+        _program_idle=lambda: True,
+    )
+    actions = ShellActions(window)
+
+    monkeypatch.setattr(shell_api.dialogs, "confirm", lambda *_a, **_kw: False)
+    first = actions.set_ai_dns({"enabled": True})
+    callbacks.pop()()
+    assert actions.operation_status({})["operation"]["state"] == "cancelled"
+    assert changes == []
+
+    monkeypatch.setattr(shell_api.dialogs, "confirm", lambda *_a, **_kw: True)
+    second = actions.set_ai_dns({"enabled": True})
+    callbacks.pop()()
+    result = actions.operation_status({})["operation"]
+    assert first["operationId"] < second["operationId"]
+    assert result["state"] == "done" and result["reached"] == ["chatgpt.com"]
+    assert changes == [True]
+
+
+def test_help_guide_is_available_without_changing_original_markdown():
+    actions = ShellActions(SimpleNamespace(controller=SimpleNamespace()))
+    result = actions.help_content({})
+    assert "help-guide" in actions.capabilities({})["extensions"]
+    assert result["markdown"] == shell_api.guide.help_markdown()
+    assert [article["title"] for article in result["guide"]] == [
+        title for title, _keywords, _answer in shell_api.guide.feature_articles()
+    ]
+    article = next(item for item in result["guide"] if item["title"] == "AI DNS")
+    assert "hosts" in article["markdown"] and "geohidedns" in article["keywords"]

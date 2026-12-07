@@ -211,6 +211,16 @@ class Dialog(QDialog):
         return self._answer
 
 
+def confirm_ai_dns(parent, *, on_top: bool = False, appearance: dict | None = None) -> bool:
+    return confirm(
+        parent, "Включить AI DNS?",
+        "Добавить в системный hosts проверенные адреса для сервисов ИИ.",
+        "Соединения с этими доменами пойдут через серверы GeoHideDNS. "
+        "Настройку можно отключить в том же разделе.",
+        action="Проверить и включить", on_top=on_top, appearance=appearance,
+    )
+
+
 def confirm(
     parent: QWidget | None,
     title: str,

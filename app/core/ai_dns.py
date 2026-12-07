@@ -6,11 +6,14 @@ import subprocess
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from ipaddress import ip_address
+from threading import Lock
 
 import requests
 
 from app.core import hosts
 from app.core.probe.http import CURL
+
+_CHANGE_LOCK = Lock()
 
 SOURCE = "https://raw.githubusercontent.com/Internet-Helper/GeoHideDNS/main/hosts"
 SOURCES = tuple(f"{SOURCE}/{area}hosts" for area in ("eu/", "us/", ""))
@@ -102,3 +105,15 @@ def enable() -> tuple[int, tuple[str, ...]]:
         hosts.AI_MARKERS, skip_existing=True,
     )
     return count, reached
+
+
+def set_enabled(enabled: bool) -> tuple[int, tuple[str, ...]]:
+    """Устанавливает состояние секции AI DNS из любого интерфейса."""
+    with _CHANGE_LOCK:
+        if not hosts.status().readable:
+            raise hosts.HostsLocked()
+        if not enabled:
+            hosts.remove(hosts.AI_MARKERS)
+        elif not hosts.ai_enabled():
+            return enable()
+        return 0, ()

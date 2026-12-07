@@ -337,9 +337,13 @@ class PowerButton(QAbstractButton):
     выше центра, и выровнять его средствами текста не получается.
     """
 
-    def __init__(self, parent: QWidget | None = None, accent: str = COLORS["success"]):
+    def __init__(
+        self, parent: QWidget | None = None, accent: str = COLORS["success"],
+        *, auto_toggle: bool = True,
+    ):
         super().__init__(parent)
         self.setCheckable(True)
+        self._auto_toggle = auto_toggle
         self.setFixedSize(116, 116)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._busy = False
@@ -365,6 +369,10 @@ class PowerButton(QAbstractButton):
         self._hold = 0.0
         self._hold_anim = QPropertyAnimation(self, b"hold", self)
         self._hold_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+
+    def nextCheckState(self) -> None:  # noqa: N802 — имя задано Qt
+        if self._auto_toggle:
+            super().nextCheckState()
 
     def _animate_fill(self, on: bool) -> None:
         """Ведёт кольцо к новому состоянию от того, где оно сейчас.

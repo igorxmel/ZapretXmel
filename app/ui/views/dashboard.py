@@ -9,17 +9,20 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from app.core import service, vpnpause
+from app.core import ai_dns, hosts, service, vpnpause
+from app.ui import dialogs
 from app.ui.controller import Controller, Status
-from app.ui.theme.tokens import COLORS, SPACE
-from app.ui.views.controls import PowerPair, QuickPanel, StatusNotices
+from app.ui.theme.tokens import BRAND, COLORS, SPACE
+from app.ui.views.controls import PowerPair, PowerTile, QuickPanel, StatusNotices
 from app.ui.widgets import Card, Divider, KeyValueRow, StatusPill, view_header
+from app.ui.workers import Task
 
 PICK_APP = "pick-app"
 
@@ -54,6 +57,7 @@ class DashboardView(QWidget):
     def __init__(self, controller: Controller, parent: QWidget | None = None):
         super().__init__(parent)
         self.controller = controller
+        self._ai_dns_task: Task | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -98,11 +102,19 @@ class DashboardView(QWidget):
         body = card.body()
         body.setSpacing(SPACE["md"])
 
-        self._power = PowerPair(self.controller, spacing=SPACE["xxl"])
+        self._ai_dns = PowerTile("AI DNS", accent=BRAND["ai_dns"], auto_toggle=False)
+        self._ai_dns.button.setObjectName("AiDnsToggle")
+        self._ai_dns.button.setToolTip(
+            "Проверяет доступ к ChatGPT, Claude и Gemini через GeoHideDNS. "
+            "Проверенные адреса добавляются в отдельную секцию hosts."
+        )
+        self._ai_dns.toggled.connect(self._toggle_ai_dns)
+        self._power = PowerPair(self.controller, spacing=SPACE["xxl"], extra=self._ai_dns)
         self._power.install_core_requested.connect(self.install_core_requested)
         self._power.install_proxy_requested.connect(self.install_proxy_requested)
         body.addWidget(self._power)
 
+        self._reload_ai_dns()
         return card
 
     def _build_vpn_block(self, body) -> None:
@@ -231,6 +243,12 @@ class DashboardView(QWidget):
         ):
             body.addWidget(row)
 
+        self._ai_dns_status = QLabel()
+        self._ai_dns_status.setObjectName("Muted")
+        self._ai_dns_status.setWordWrap(True)
+        self._ai_dns_status.hide()
+        body.addWidget(self._ai_dns_status)
+
         self._build_vpn_block(body)
         KeyValueRow.line_up(
             self._row_core, self._row_mode, self._row_strategies, self._row_proxy,
@@ -271,6 +289,54 @@ class DashboardView(QWidget):
 
     def reload(self) -> None:
         self._panel.reload()
+        self._reload_ai_dns()
+
+    def _reload_ai_dns(self) -> None:
+        readable = hosts.status().readable
+        enabled = readable and hosts.ai_enabled()
+        if not readable:
+            state = "нет доступа к hosts"
+        elif self._ai_dns_task is not None:
+            state = "применяю настройки…"
+        else:
+            state = "включён" if enabled else "выключен"
+        self._ai_dns.apply(active=enabled, enabled=readable, state=state)
+
+    def _show_ai_dns_status(self, message: str) -> None:
+        self._ai_dns_status.setText(f"AI DNS · {message}" if message else "")
+        self._ai_dns_status.setVisible(bool(message))
+
+    def _toggle_ai_dns(self) -> None:
+        if not self._ai_dns.button.isEnabled() or not self.controller.require_core_admin():
+            return
+        self._ai_dns.button.set_busy(True)
+        enabled = not hosts.ai_enabled()
+        if enabled and not dialogs.confirm_ai_dns(self):
+            self._reload_ai_dns()
+            self._ai_dns.button.set_busy(False)
+            return
+        self._show_ai_dns_status("")
+        self._ai_dns.apply(
+            active=not enabled, enabled=True,
+            state="проверяю адреса…" if enabled else "убираю записи…",
+        )
+        self._ai_dns_task = Task(ai_dns.set_enabled, enabled)
+        self._ai_dns_task.done.connect(self._ai_dns_done)
+        self._ai_dns_task.failed.connect(self._show_ai_dns_status)
+        self._ai_dns_task.finished.connect(self._ai_dns_finished)
+        self._ai_dns_task.start()
+
+    def _ai_dns_done(self, result: tuple[int, tuple[str, ...]]) -> None:
+        _, reached = result
+        if reached:
+            self._show_ai_dns_status("доступ по HTTPS подтверждён для " + ", ".join(reached))
+
+    def _ai_dns_finished(self) -> None:
+        if self._ai_dns_task is not None:
+            self._ai_dns_task.deleteLater()
+            self._ai_dns_task = None
+        self._reload_ai_dns()
+        self._ai_dns.button.set_busy(False)
 
     def apply_status(self, status: Status) -> None:
         self._panel.apply_status(status)

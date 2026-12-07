@@ -13,7 +13,7 @@ Authorization. Для POST нужен JSON-объект. Действия, ме�
 
 | Метод | Вход и результат |
 | --- | --- |
-| GET capabilities | Версия, возможности базового манифеста, массивы get, post и nativeSections, версия оформления dialogStyle |
+| GET capabilities | Версия, возможности базового манифеста, массивы get, post, nativeSections и extensions, версия оформления dialogStyle |
 | GET overview | Версии ядра и прокси, состояние службы, качество сети, активные профили и признак подбора |
 | GET appearance | theme, animations, cardStyle, smoothPages, floatingToasts |
 | POST set-appearance | Объект values с любым подмножеством полей из appearance. Возвращает сохранённые значения |
@@ -44,6 +44,35 @@ POST /api/v1/open-native с JSON {"section":"profiles"} для создания 
 strategies, autopick, lists, profiles, telegram, diagnostics, updates,
 settings, support, logs и help. Переход завершает активную оболочку на этот
 сеанс, оставляя выбранную основную оболочку в настройках.
+
+## Новые сетевые функции и игровые профили
+
+Эти команды и поля доступны с v1.1.2. Проверяйте наличие новых маршрутов по массивам `get` и `post` в
+`capabilities`. Для расширений существующих маршрутов используйте массив
+`extensions`. У старых сборок считайте отсутствующий массив пустым.
+
+| Метод | Вход и результат |
+| --- | --- |
+| GET ai-dns | `readable` показывает, доступен ли hosts для чтения, `enabled` показывает состояние секции AI DNS |
+| POST set-ai-dns | `enabled` (boolean). При включении приложение показывает подтверждение. Возвращает `operationId`, итог читается через `GET operation-status`. При успехе доступны `enabled`, `entries` (число записанных строк), `reached` (домены с успешным HTTPS) |
+| GET youtube-ws | `mode` и массив `modes` для активной или выбранной стратегии. Пустой массив означает, что режимы недоступны |
+| POST set-youtube-ws | `mode` из `modes`. Возвращает обновлённое состояние. Для применения при запущенном обходе нужен перезапуск обхода |
+| GET gaming-profiles | `presets` — массив имён готовых профилей |
+| POST add-gaming-profile | `name` из `presets`. Создаёт профиль или возвращает существующий с учётом пользовательских изменений. Возвращает `name` сохранённого профиля. Запуск выполняется отдельно через `set-profile` |
+
+- `adaptive-autopick`: `POST start-autopick` принимает необязательное
+  `adaptive: true` в режиме `services`. Без параметра запускается обычный подбор.
+- `autopick-http3`: `report.scores[].http3` в `GET autopick` содержит массив
+  отдельных проб. У пробы есть `service`, `target`, `ok`, `detail`, `reason`
+  и `elapsedMs`. Если пробы не было, массив пуст. HTTP/3 не участвует в выборе
+  победителя.
+
+## Путеводитель
+
+Если в `capabilities.extensions` есть `help-guide`, ответ `GET help-content`
+включает массив `guide` по алфавиту. Каждая статья содержит `title`,
+`keywords` (строка для поиска) и `markdown`. Поле `markdown` верхнего
+уровня по-прежнему содержит быстрый старт и FAQ.
 
 ## Совместимость с версией ZapretXmel
 
@@ -318,7 +347,7 @@ choose-profile-application.
 | POST transfer-list | id списка и direction из import и export; импорт возвращает записи для проверки и последующего save-list |
 | POST clear-discord-cache | Пустой объект. Подтверждает очистку с закрытием Discord и возвращает результат |
 | POST support-report | Пустой объект. После согласия возвращает обезличенный отчёт в text |
-| GET help-content | Markdown штатной справки |
+| GET help-content | Markdown штатной справки и статьи путеводителя при наличии help-guide |
 | GET release-notes | Локальная история изменений releases |
 | POST export-diagnostics | Необязательное problem. Выбирает папку и сохраняет диагностический ZIP |
 | POST open-host-item | item из logs-folder, probe-targets и shells. Открывает проводник, редактор целей или штатный каталог оболочек |

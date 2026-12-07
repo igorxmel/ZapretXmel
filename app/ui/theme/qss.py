@@ -397,7 +397,21 @@ def build_stylesheet() -> str:
     /* Каталог — названия для людей, а не строки файла: обычный шрифт и воздух. */
     QListWidget#CatalogList {{ font-family: {FONTS["ui"]}; font-size: {FONT_SIZE["body"]}px; }}
     QListWidget#CatalogList::item {{ padding: {s["sm"]}px {s["md"]}px; }}
-    QListWidget#ShellList {{
+    QFrame#ShellDetails, QWidget#ShellGalleryStage {{
+        background: {c["surface"]};
+        border: 1px solid {c["border"]};
+        border-radius: {r["md"]}px;
+    }}
+    QToolButton#ShellGalleryArrow, QPushButton#ShellGalleryPlay {{
+        border: 0;
+        border-radius: {r["md"]}px;
+        background: rgba(15, 15, 18, 100);
+    }}
+    QToolButton#ShellGalleryArrow:hover, QPushButton#ShellGalleryPlay:hover {{
+        background: rgba(15, 15, 18, 200);
+    }}
+    QPushButton#ShellGalleryPlay {{ border-radius: 22px; }}
+    QListWidget#ShellList, QListWidget#ShellCatalogList {{
         background: {c["surface"]};
     }}
     QLabel#ShellEmptyCatalog {{
@@ -408,6 +422,10 @@ def build_stylesheet() -> str:
         padding: {s["lg"]}px;
     }}
     QWidget#ShellRow, QWidget#ShellRow QLabel {{ background: transparent; }}
+    QListWidget#ShellCatalogList::item:selected {{
+        background: {c["surface"]};
+        color: {c["text"]};
+    }}
     QListWidget#ShellList::item {{
         border-left: 2px solid transparent;
     }}

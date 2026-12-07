@@ -1,9 +1,4 @@
-"""Окно «Как пользоваться»: шаги с номерами и раскрывающиеся частые вопросы.
-
-Раньше здесь был один длинный текст из Markdown. Шаги в нём сливались с вопросами, а
-нужный вопрос приходилось искать прокруткой. Теперь две вкладки: по шагам видно,
-сколько их и на каком ты, а вопросы раскрываются по одному.
-"""
+"""Справка с быстрым стартом, частыми вопросами и поиском по функциям."""
 
 from __future__ import annotations
 
@@ -14,6 +9,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -225,7 +221,7 @@ class HelpWindow(FramelessWindow):
         title = QLabel("Как пользоваться")
         title.setObjectName("ViewTitle")
         layout.addWidget(title)
-        subtitle = QLabel("Пять шагов до работающего обхода и ответы на частые вопросы.")
+        subtitle = QLabel("Быстрый старт, частые вопросы и описание функций ZapretXmel.")
         subtitle.setObjectName("ViewSubtitle")
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
@@ -234,17 +230,19 @@ class HelpWindow(FramelessWindow):
         tabs = [("start", "С чего начать")]
         if self.faq:
             tabs.append(("faq", f"Частые вопросы · {len(self.faq)}"))
+        tabs.append(("guide", "Путеводитель"))
         self.tabs = TabStrip(tabs)
         layout.addWidget(self.tabs)
 
         self.pages = QStackedWidget()
-        self.pages.addWidget(_scroll_page(self._build_steps()))
+        pages = {"start": _scroll_page(self._build_steps())}
         if self.faq:
-            self.pages.addWidget(_scroll_page(self._build_faq()))
+            pages["faq"] = _scroll_page(self._build_faq())
+        pages["guide"] = self._build_guide()
+        for page in pages.values():
+            self.pages.addWidget(page)
         layout.addWidget(self.pages, 1)
-        self.tabs.changed.connect(
-            lambda key: self.pages.setCurrentIndex(0 if key == "start" else 1)
-        )
+        self.tabs.changed.connect(lambda key: self.pages.setCurrentWidget(pages[key]))
 
         footer = QHBoxLayout()
         footer.setSpacing(SPACE["lg"])
@@ -299,6 +297,71 @@ class HelpWindow(FramelessWindow):
         layout.addStretch(1)
         # Первый вопрос открыт: сразу видно, что они раскрываются.
         self.faq[0].set_open(True)
+        return page
+
+    def _build_guide(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, SPACE["sm"], 0, 0)
+        layout.setSpacing(SPACE["sm"])
+
+        search = QLineEdit()
+        search.setObjectName("GuideSearch")
+        search.setAccessibleName("Поиск по функциям")
+        search.setPlaceholderText("Найти функцию")
+        search.setClearButtonEnabled(True)
+        search_row = QHBoxLayout()
+        search_row.setSpacing(0)
+        search_row.addWidget(search, 1)
+        layout.addLayout(search_row)
+
+        content = QWidget()
+        entries = QVBoxLayout(content)
+        entries.setContentsMargins(0, 0, 0, SPACE["md"])
+        entries.setSpacing(SPACE["sm"])
+        items = []
+        for title, keywords, answer in guide.feature_articles():
+            item = FaqItem(title, answer)
+            entries.addWidget(item)
+            terms = f"{title} {keywords} {answer}".casefold().replace("ё", "е")
+            compact = "".join(char for char in terms if char.isalnum())
+            title_key = "".join(char for char in title.casefold() if char.isalnum())
+            items.append((item, terms, compact, title_key))
+
+        empty = QLabel("Ничего не найдено")
+        empty.setObjectName("Muted")
+        empty.hide()
+        entries.addWidget(empty)
+        entries.addStretch(1)
+        scroll = _scroll_page(content)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        bar = scroll.verticalScrollBar()
+        bar.ensurePolished()
+        search_row.addSpacing(bar.sizeHint().width())
+        layout.addWidget(scroll, 1)
+
+        def filter_entries(query: str) -> None:
+            words = query.casefold().replace("ё", "е").split()
+            condensed = "".join(char for char in "".join(words) if char.isalnum())
+            matches = []
+            exact_title = None
+            for item, terms, compact, title_key in items:
+                visible = all(word in terms for word in words) or bool(
+                    condensed and condensed in compact
+                )
+                item.setVisible(visible)
+                if visible:
+                    matches.append(item)
+                    if condensed == title_key:
+                        exact_title = item
+            empty.setVisible(not matches)
+            if exact_title is not None:
+                exact_title.set_open(True)
+            elif words and len(matches) == 1:
+                matches[0].set_open(True)
+            scroll.verticalScrollBar().setValue(0)
+
+        search.textChanged.connect(filter_entries)
         return page
 
     def show_questions(self) -> None:

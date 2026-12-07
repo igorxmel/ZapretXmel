@@ -17,6 +17,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QFileDialog, QLineEdit
 
 from app.core import (
+    ai_dns,
     appprofile,
     backup,
     changelog,
@@ -133,6 +134,7 @@ class ShellActions:
             "api": ui_packages.API_VERSION,
             "appVersion": ui_packages.APP_VERSION,
             "features": list(ui_packages.FEATURE_LABELS),
+            "extensions": ["adaptive-autopick", "autopick-http3", "help-guide"],
             "dialogStyle": ui_packages.DIALOG_STYLE_VERSION,
             "get": sorted({"state", "strategies", "preferences", *READ_ACTIONS}),
             "post": sorted({"select-strategy", "set-bypass", "set-proxy", *WRITE_ACTIONS}),
@@ -149,6 +151,23 @@ class ShellActions:
             "proxyVersion": state.telegram_version, "proxyStuck": state.telegram_stuck,
             "activeProfiles": list(state.active_profiles), "picking": self.controller.picking,
         }
+
+    def youtube_ws(self, _payload: dict) -> dict:
+        status = self.controller.status
+        return {"mode": status.youtube_ws_mode, "modes": list(status.youtube_ws_modes)}
+
+    def set_youtube_ws(self, payload: dict) -> dict:
+        mode = payload.get("mode")
+        state = self.youtube_ws({})
+        if not isinstance(mode, str):
+            raise ApiError(400, "Укажите режим YouTube WS.")
+        if not state["modes"]:
+            raise ApiError(409, "Выбранная стратегия не поддерживает YouTube WS.")
+        if mode not in state["modes"]:
+            raise ApiError(400, "Этот режим YouTube WS недоступен.")
+        if mode != state["mode"] and not self.controller.set_youtube_ws_mode(mode):
+            raise ApiError(409, "Не удалось изменить режим YouTube WS.")
+        return self.youtube_ws({})
 
     def appearance(self, _payload: dict) -> dict:
         return {key: getattr(self.controller.settings, field)
@@ -186,6 +205,22 @@ class ShellActions:
              "empty": item.is_empty, "summary": item.summary}
             for item in appprofile.load_all()
         ]}
+
+    def gaming_profiles(self, _payload: dict) -> dict:
+        return {"presets": [appprofile.STEAM_PROFILE_NAME, *appprofile.GAMING_LISTS]}
+
+    def add_gaming_profile(self, payload: dict) -> dict:
+        name = payload.get("name")
+        if not isinstance(name, str) or name not in (
+            appprofile.STEAM_PROFILE_NAME, *appprofile.GAMING_LISTS,
+        ):
+            raise ApiError(404, "Готовый игровой профиль не найден.")
+        try:
+            profile = appprofile.ensure_gaming_profile(name)
+        except (OSError, ValueError) as error:
+            raise ApiError(409, "Не удалось добавить игровой профиль.") from error
+        appprofile.schedule_gaming_refresh()
+        return {"name": profile.name}
 
     def set_profile(self, payload: dict) -> dict:
         name, enabled = payload.get("name"), payload.get("enabled")
@@ -307,6 +342,12 @@ class ShellActions:
                     "name": score.name, "ok": score.ok, "error": score.error,
                     "blocked": score.blocked, "medianMs": score.median_ms,
                     "baseline": score.is_baseline, "started": score.started,
+                    "http3": [
+                        {"service": service.service, "target": check.target, "ok": check.ok,
+                         "detail": check.detail, "reason": check.reason,
+                         "elapsedMs": check.elapsed_ms}
+                        for service in score.services if (check := service.http3) is not None
+                    ],
                 } for score in report.scores],
             },
         }
@@ -317,6 +358,9 @@ class ShellActions:
             raise ApiError(409, "Подбор уже готовится.")
         mode = payload.get("mode", "services")
         selected = payload.get("services")
+        adaptive = payload.get("adaptive", False)
+        if type(adaptive) is not bool or (adaptive and mode != "services"):
+            raise ApiError(400, "Расширенный подбор доступен только в режиме services.")
         if mode not in ("services", "dpi"):
             raise ApiError(400, "Укажите режим services или dpi.")
         if selected is not None and (
@@ -341,7 +385,7 @@ class ShellActions:
         view._mode_changed()
         if mode == "services" and not view._selected_services():
             raise ApiError(409, "Нет доступных сервисов для проверки.")
-        view._start(shell=True)
+        view._start(shell=True, adaptive=adaptive)
         return {"accepted": True}
 
     def cancel_autopick(self, _payload: dict) -> dict:
@@ -846,7 +890,13 @@ class ShellActions:
         return self._begin_operation("support-report", collect)
 
     def help_content(self, _payload: dict) -> dict:
-        return {"markdown": guide.help_markdown()}
+        return {
+            "markdown": guide.help_markdown(),
+            "guide": [
+                {"title": title, "keywords": keywords, "markdown": answer}
+                for title, keywords, answer in guide.feature_articles()
+            ],
+        }
 
     def release_notes(self, _payload: dict) -> dict:
         return {"releases": [asdict(entry) for entry in changelog.history(ui_packages.APP_VERSION)]}
@@ -957,6 +1007,37 @@ class ShellActions:
             return {"state": "done", "version": version}
 
         return self._begin_operation("rollback-core", rollback)
+
+    def ai_dns_status(self, _payload: dict) -> dict:
+        readable = hosts.status().readable
+        return {"readable": readable, "enabled": readable and hosts.ai_enabled()}
+
+    def set_ai_dns(self, payload: dict) -> dict:
+        enabled = payload.get("enabled")
+        if type(enabled) is not bool:
+            raise ApiError(400, "Укажите enabled как true или false.")
+
+        def change(ensure_current, notify):
+            state = self.ai_dns_status({})
+            if not state["readable"] or not self.controller.require_core_admin():
+                raise ApiError(409, "Для изменения AI DNS нужен доступ к системному hosts.")
+            if enabled and not state["enabled"] and not dialogs.confirm_ai_dns(
+                None, on_top=True, appearance=self._dialog_style or None,
+            ):
+                return {"state": "cancelled"}
+            ensure_current()
+
+            def run():
+                try:
+                    count, reached = ai_dns.set_enabled(enabled)
+                except (hosts.HostsLocked, ValueError) as error:
+                    raise ApiError(409, str(error)) from error
+                return {"enabled": enabled, "entries": count, "reached": list(reached)}
+
+            self._run_shell_job(notify, run, "Не удалось изменить AI DNS.")
+            return None
+
+        return self._begin_operation("set-ai-dns", change)
 
     def set_hosts(self, payload: dict) -> dict:
         enabled = payload.get("enabled")
@@ -1723,6 +1804,8 @@ READ_ACTIONS = {
     "fake-packets": ShellActions.fake_packets,
     "maintenance": ShellActions.maintenance, "vpn-targets": ShellActions.vpn_targets,
     "help-content": ShellActions.help_content, "release-notes": ShellActions.release_notes,
+    "ai-dns": ShellActions.ai_dns_status, "youtube-ws": ShellActions.youtube_ws,
+    "gaming-profiles": ShellActions.gaming_profiles,
 }
 WRITE_ACTIONS = {
     "open-native": ShellActions.open_native, "native-command": ShellActions.native_command,
@@ -1773,6 +1856,8 @@ WRITE_ACTIONS = {
     "start-autopick": ShellActions.start_autopick, "cancel-autopick": ShellActions.cancel_autopick,
     "apply-autopick": ShellActions.apply_autopick, "run-diagnostics": ShellActions.run_diagnostics,
     "check-updates": ShellActions.check_updates,
+    "set-ai-dns": ShellActions.set_ai_dns, "set-youtube-ws": ShellActions.set_youtube_ws,
+    "add-gaming-profile": ShellActions.add_gaming_profile,
 }
 UNGUARDED_ACTIONS = {
     "open-native", "read-list", "strategy-details", "read-profile", "parse-list", "read-logs",

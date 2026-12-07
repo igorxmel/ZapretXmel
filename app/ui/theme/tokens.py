@@ -186,6 +186,7 @@ BRAND: Final[dict[str, str]] = {
     "orange": "#f5a000",
     # Точка прокси в трее и подпись о нём: цвет самого Telegram.
     "telegram": "#2aabee",
+    "ai_dns": "#a185ce",
     "green": "#8ebe3f",
 }
 

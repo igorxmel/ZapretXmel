@@ -338,11 +338,14 @@ def test_cold_start_autopick_services_and_dpi(
     )
     cold_shell.window.controller.status.core_present = True
 
-    started_calls: list[tuple[str, list[str], int]] = []
+    started_calls: list[tuple[str, list[str], int, bool]] = []
 
     class FakeAutoPickWorker:
         def __init__(self, specs, mode="services", chosen=None, dpi_targets=None, **_kw):
-            started_calls.append((mode, [s.name for s in (chosen or [])], len(dpi_targets or [])))
+            started_calls.append((
+                mode, [s.name for s in (chosen or [])], len(dpi_targets or []),
+                _kw.get("tune", False),
+            ))
             self.progress = SimpleNamespace(connect=lambda _cb: None)
             self.strategy_done = SimpleNamespace(connect=lambda _cb: None)
             self.done = SimpleNamespace(connect=lambda _cb: None)
@@ -381,6 +384,21 @@ def test_cold_start_autopick_services_and_dpi(
     # Сброс флага picking, чтобы проверить следующий режим
     cold_shell.window.views["autopick"]._set_running(False)
 
+    assert not started_calls[-1][3]
+    status, data = _http_call(
+        cold_shell.app, cold_shell.server, "POST", "start-autopick",
+        {"mode": "services", "services": ["YouTube"], "adaptive": True},
+    )
+    assert status == 200 and data == {"accepted": True}
+    assert started_calls[-1][3]
+    cold_shell.window.views["autopick"]._set_running(False)
+
+    status, _ = _http_call(
+        cold_shell.app, cold_shell.server, "POST", "start-autopick",
+        {"mode": "dpi", "adaptive": True},
+    )
+    assert status == 400
+
     # 2. Режим dpi (также проверяем синхронный Task для dpi.load_suite)
     class SyncTask:
         def __init__(self, func, *args, **kwargs):
@@ -415,7 +433,9 @@ def test_autopick_refreshes_services_after_core_install(cold_shell, monkeypatch)
     started = []
     monkeypatch.setattr(
         view, "_start",
-        lambda *, shell: started.append([service.name for service in view._selected_services()]),
+        lambda *, shell, adaptive: started.append(
+            [service.name for service in view._selected_services()],
+        ),
     )
     status.core_present = False
     assert _http_call(cold_shell.app, cold_shell.server, "POST", "start-autopick", {})[0] == 409

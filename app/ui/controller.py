@@ -478,22 +478,25 @@ class Controller(QObject):
             return None
         return paths.core_dir() / f"{name}.bat"
 
-    def set_youtube_ws_mode(self, mode: str) -> None:
+    def set_youtube_ws_mode(self, mode: str) -> bool:
         if not self.require_core_admin():
-            return
+            return False
         path = self._youtube_ws_strategy(self.status)
-        if path is None or mode == self.status.youtube_ws_mode:
-            return
+        if path is None:
+            return False
+        if mode == self.status.youtube_ws_mode:
+            return True
         try:
             batfile.save_youtube_ws_mode(path, mode)
         except (OSError, ValueError) as error:
             self.error.emit(f"Не удалось изменить режим загрузки YouTube. {error}")
-            return
+            return False
         status = self.refresh()
         message = "Режим загрузки YouTube сохранён."
         if status.is_active:
             message += " Перезапустите обход, чтобы применить изменение."
         self.message.emit(message)
+        return True
 
     def _publish(self, status: Status) -> None:
         self.status = status

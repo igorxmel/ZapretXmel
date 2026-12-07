@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core import ai_dns, coreinfo, hosts, ipset, paths, telegram, updates
+from app.core import coreinfo, hosts, ipset, paths, telegram, updates
 from app.core.updater import github, install, selfupdate
 from app.ui import dialogs
 from app.ui.controller import Controller
@@ -705,16 +705,6 @@ class UpdatesView(QWidget):
         hosts_note.setWordWrap(True)
         body.addWidget(hosts_note)
 
-        self._row_ai_dns = KeyValueRow("AI DNS")
-        body.addWidget(self._row_ai_dns)
-        self._ai_dns_button = QPushButton("Включить AI DNS")
-        self._ai_dns_button.setToolTip(
-            "Проверяет доступ к ChatGPT, Claude и Gemini через адреса GeoHideDNS. "
-            "Проверенные записи добавляются в отдельную секцию hosts."
-        )
-        self._ai_dns_button.clicked.connect(self._toggle_ai_dns)
-        body.addWidget(self._ai_dns_button)
-
         body.addStretch(1)
         return card
 
@@ -751,12 +741,6 @@ class UpdatesView(QWidget):
                 f"{state.managed_lines} строк" if state.managed else "не записана"
             )
             self._row_hosts.setToolTip("")
-        ai_enabled = state.readable and hosts.ai_enabled()
-        self._row_ai_dns.set_value("включён" if ai_enabled else "выключен")
-        self._ai_dns_button.setText("Выключить AI DNS" if ai_enabled else "Включить AI DNS")
-        busy = self._task is not None and self._task.isRunning()
-        self._ai_dns_button.setEnabled(state.readable and not busy)
-
         self._backups.clear()
         backups = install.list_backups()
         for backup in backups:
@@ -919,34 +903,6 @@ class UpdatesView(QWidget):
         self._status.setStyleSheet(f"color: {COLORS['success']};")
         self._status.setText(f"Список IP-адресов обновлён, записей: {count}")
         self.reload()
-
-    def _toggle_ai_dns(self) -> None:
-        if (self._task and self._task.isRunning()) or not self.controller.require_core_admin():
-            return
-        enabled = hosts.ai_enabled()
-        if not enabled and not dialogs.confirm(
-            self, "Включить AI DNS?",
-            "Добавить в системный hosts проверенные адреса для сервисов ИИ.",
-            "Соединения с этими доменами пойдут через серверы GeoHideDNS. "
-            "Настройку можно отключить в этом же разделе.",
-            action="Проверить и включить",
-        ):
-            return
-        self._ai_dns_button.setEnabled(False)
-        self._status.setText("Убираю секцию AI DNS…" if enabled else "Проверяю адреса AI DNS…")
-        self._task = Task(hosts.remove, hosts.AI_MARKERS) if enabled else Task(ai_dns.enable)
-        self._task.done.connect(self._ai_dns_finished)
-        self._task.failed.connect(self._fail)
-        self._task.finished.connect(self.reload)
-        self._task.start()
-
-    def _ai_dns_finished(self, result: tuple[int, tuple[str, ...]] | bool) -> None:
-        if isinstance(result, tuple):
-            _, reached = result
-            message = "AI DNS включён. HTTPS ответил: " + ", ".join(reached)
-        else:
-            message = "AI DNS выключен"
-        self._status.setText(message)
 
     def _apply_hosts(self) -> None:
         if (self._task and self._task.isRunning()) or not self.controller.require_core_admin():

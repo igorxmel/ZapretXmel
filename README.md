@@ -213,7 +213,7 @@ certutil -hashfile ZapretXmel-Windows-Setup.exe SHA256
 > том числе внутри путей — и **публичные IP-адреса**. Ничего не отправляется,
 > пока вы сами не подключите нейросеть и не нажмёте разбор.
 
-В «Обновлениях» можно включить AI DNS. Программа проверяет HTTPS к ChatGPT, Claude
+В «Обзоре» включите AI DNS круглой кнопкой рядом с Zapret и Telegram. Программа проверяет HTTPS к ChatGPT, Claude
 и Gemini через адреса [GeoHideDNS](https://github.com/Internet-Helper/GeoHideDNS/).
 Подошедшие записи добавляются в отдельную секцию `hosts`, которую можно убрать
 там же. Для изменения файла нужны права администратора.

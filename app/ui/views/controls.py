@@ -89,6 +89,8 @@ class PowerTile(QWidget):
         title: str,
         parent: QWidget | None = None,
         accent: str = COLORS["success"],
+        *,
+        auto_toggle: bool = True,
     ):
         super().__init__(parent)
 
@@ -97,7 +99,8 @@ class PowerTile(QWidget):
         layout.setSpacing(SPACE["sm"])
         layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
 
-        self.button = PowerButton(accent=accent)
+        self.button = PowerButton(accent=accent, auto_toggle=auto_toggle)
+        self.button.setAccessibleName(title)
         self.button.clicked.connect(self.toggled.emit)
         layout.addWidget(self.button, alignment=Qt.AlignmentFlag.AlignHCenter)
 
@@ -124,21 +127,27 @@ class PowerTile(QWidget):
 
 
 class PowerPair(QWidget):
-    """Две главные кнопки программы: обход и Telegram."""
+    """Кнопки обхода, Telegram и дополнительная кнопка «Обзора»."""
 
     install_core_requested = pyqtSignal()
     install_proxy_requested = pyqtSignal()
 
-    def __init__(self, controller: Controller, spacing: int, parent: QWidget | None = None):
+    def __init__(
+        self, controller: Controller, spacing: int, parent: QWidget | None = None,
+        *, extra: PowerTile | None = None,
+    ):
         super().__init__(parent)
         self.controller = controller
 
-        tiles = QHBoxLayout(self)
-        tiles.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        tiles = QHBoxLayout()
         tiles.setSpacing(spacing)
-        tiles.addStretch(1)
+        row.addLayout(tiles)
+        row.addStretch(1)
 
-        self.bypass = PowerTile("Обход блокировок")
+        self.bypass = PowerTile("Zapret" if extra is not None else "Обход блокировок")
         self.bypass.toggled.connect(self._toggle_bypass)
         tiles.addWidget(self.bypass)
 
@@ -147,8 +156,11 @@ class PowerPair(QWidget):
         self.telegram = PowerTile("Telegram", accent=BRAND["telegram"])
         self.telegram.toggled.connect(self._toggle_telegram)
         tiles.addWidget(self.telegram)
-
-        tiles.addStretch(1)
+        if extra is not None:
+            tiles.addWidget(extra)
+            column_width = self.bypass.button.width() + 2 * SPACE["lg"]
+            for tile in (self.bypass, self.telegram, extra):
+                tile.setFixedWidth(column_width)
 
         controller.busy_changed.connect(self.bypass.button.set_busy)
         controller.telegram_busy.connect(self.telegram.button.set_busy)

@@ -21,21 +21,23 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QApplication,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from app.core import community_ui, ui_packages
-from app.ui import dialogs, motion, polish
-from app.ui.frameless import TitleBar
+from app.ui import dialogs, motion
+from app.ui.frameless import FramelessWindow
+from app.ui.shell_gallery import ShellGallery, read_pixmap
 from app.ui.theme.tokens import BRAND, COLORS, SPACE
 from app.ui.web_demo import start_demo
 from app.ui.widgets import TabStrip
@@ -150,52 +152,33 @@ class ShellCatalogButton(QPushButton):
                 ]))
 
 
-class ShellPicker(QDialog):
+class ShellPicker(FramelessWindow):
     _completed = pyqtSignal(object, object, str)
 
     def __init__(self, window):
-        super().__init__(window)
+        title = "Оболочки сообщества"
+        super().__init__(title, caption=title)
+        self.setParent(window, self.windowFlags())
         self._window = window
         self._busy = False
-        self._catalog: tuple[str, ...] | None = None
+        self._catalog: dict[str, community_ui.Entry] | None = None
+        self._styled_row: QWidget | None = None
         self._completed.connect(self._finished)
-        self.setWindowTitle("Оболочки сообщества")
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        self.setMinimumSize(460, 350)
-        self.resize(540, 410)
+        self.setMinimumSize(620, 550)
+        self.resize(910, 640)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(1, 1, 1, 1)
-        frame = QFrame()
-        frame.setObjectName("WindowFrame")
-        layout.addWidget(frame)
-        shell = QVBoxLayout(frame)
-        shell.setContentsMargins(0, 0, 0, 0)
-        shell.setSpacing(0)
-        title = self.windowTitle()
-        shell.addWidget(TitleBar(self, title, compact=True, caption=title))
-
-        content = QWidget()
-        body = QVBoxLayout(content)
+        body = QVBoxLayout(self.body)
         body.setContentsMargins(*(SPACE["lg"],) * 4)
         body.setSpacing(SPACE["md"])
-        shell.addWidget(content, 1)
 
-        heading = QHBoxLayout()
         self._tabs = TabStrip([("library", "Мои оболочки"), ("catalog", "Каталог")])
         self._tabs.changed.connect(self._switch_tab)
-        heading.addWidget(self._tabs, 1)
-        self._refresh = QPushButton("Обновить")
-        self._refresh.setFixedHeight(self._tabs.buttons["catalog"].sizeHint().height())
-        self._refresh.setToolTip("Загрузить одобренный каталог GitHub")
-        self._refresh.clicked.connect(self._fetch_catalog)
-        heading.addWidget(self._refresh)
-        body.addLayout(heading)
+        body.addWidget(self._tabs)
 
         self._choices = QListWidget()
         self._choices.setObjectName("ShellList")
         self._choices.setAccessibleName("Мои оболочки")
-        self._choices.currentItemChanged.connect(self._update_actions)
+        self._choices.currentItemChanged.connect(self._selection_changed)
         self._choices.itemDoubleClicked.connect(self._activate_selected)
         self._empty_catalog = QLabel()
         self._empty_catalog.setObjectName("ShellEmptyCatalog")
@@ -204,7 +187,33 @@ class ShellPicker(QDialog):
         self._list_pages = QStackedWidget()
         self._list_pages.addWidget(self._choices)
         self._list_pages.addWidget(self._empty_catalog)
-        body.addWidget(self._list_pages, 1)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Поиск оболочек")
+        self._search.setAccessibleName("Поиск оболочек")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._filter_catalog)
+        self._sidebar = QWidget()
+        sidebar = QVBoxLayout(self._sidebar)
+        sidebar.setContentsMargins(0, 0, 0, 0)
+        sidebar.setSpacing(SPACE["sm"])
+        self._refresh = QPushButton("Обновить")
+        self._refresh.setToolTip("Загрузить одобренный каталог GitHub")
+        self._refresh.clicked.connect(self._fetch_catalog)
+        search_row = QHBoxLayout()
+        search_row.setSpacing(SPACE["sm"])
+        search_row.addWidget(self._search, 1)
+        search_row.addWidget(self._refresh)
+        sidebar.addLayout(search_row)
+        sidebar.addWidget(self._list_pages, 1)
+        self._add = QPushButton("Добавить оболочку")
+        self._add.setObjectName("Primary")
+        self._add.clicked.connect(self._add_selected)
+        self._details = self._build_details()
+        content = QHBoxLayout()
+        content.setSpacing(SPACE["lg"])
+        content.addWidget(self._sidebar)
+        content.addWidget(self._details, 1)
+        body.addLayout(content, 1)
 
         self._status = QLabel()
         self._status.setObjectName("Muted")
@@ -221,25 +230,30 @@ class ShellPicker(QDialog):
         self._open.setObjectName("Primary")
         self._open.clicked.connect(self._open_selected)
         actions.addWidget(self._open)
-        self._add = QPushButton("Добавить")
-        self._add.setObjectName("Primary")
-        self._add.clicked.connect(self._add_selected)
-        actions.addWidget(self._add)
         body.addLayout(actions)
         self._switch_tab("library")
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
-        if not self._busy:
+        if not event.spontaneous() and not self._busy:
             self._tabs.select("library")
-        if not event.spontaneous():
-            polish.fade_window(self)
 
     def _switch_tab(self, tab: str) -> None:
         catalog = tab == "catalog"
         self._choices.setAccessibleName("Каталог оболочек" if catalog else "Мои оболочки")
+        self._choices.setObjectName("ShellCatalogList" if catalog else "ShellList")
+        self._choices.style().unpolish(self._choices)
+        self._choices.style().polish(self._choices)
         self._refresh.setVisible(catalog)
+        self._search.setVisible(catalog)
+        self._details.setVisible(catalog)
+        if catalog:
+            self._sidebar.setFixedWidth(216)
+        else:
+            self._sidebar.setMinimumWidth(0)
+            self._sidebar.setMaximumWidth(16777215)
         self._add.setVisible(catalog)
+        self._status.setVisible(not catalog)
         self._remove.setVisible(not catalog)
         self._open.setVisible(not catalog)
         self._reload("" if catalog else self._window.settings.desktop_shell)
@@ -249,6 +263,66 @@ class ShellPicker(QDialog):
             self._fetch_catalog()
         else:
             self._catalog_status()
+
+    def _build_details(self) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("ShellDetails")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(*(SPACE["lg"],) * 4)
+        layout.setSpacing(SPACE["sm"])
+        self._detail_title = QLabel(textFormat=Qt.TextFormat.PlainText, wordWrap=True)
+        self._detail_title.setObjectName("ViewTitle")
+        self._detail_meta = QLabel(textFormat=Qt.TextFormat.PlainText, wordWrap=True)
+        self._detail_meta.setObjectName("Muted")
+        header = QHBoxLayout()
+        header.setSpacing(SPACE["sm"])
+        header.addWidget(self._detail_title, 1)
+        header.addWidget(self._add, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(header)
+        layout.addWidget(self._detail_meta)
+        self._description = QLabel(textFormat=Qt.TextFormat.PlainText, wordWrap=True)
+        self._description.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        description_scroll = QScrollArea()
+        description_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        description_scroll.setWidgetResizable(True)
+        description_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        description_scroll.setFixedHeight(48)
+        description_scroll.setWidget(self._description)
+        layout.addWidget(description_scroll)
+        self._gallery = ShellGallery()
+        layout.addWidget(self._gallery, 1)
+        return panel
+
+    def _filter_catalog(self) -> None:
+        if self._tabs.current() == "catalog":
+            self._reload(self._current())
+            self._catalog_status()
+
+    def _selection_changed(self) -> None:
+        self._update_actions()
+        catalog = self._tabs.current() == "catalog"
+        entry = (self._catalog or {}).get(self._current()[7:]) if catalog else None
+        preview = entry.preview if entry else None
+        self._detail_title.setText(entry.title if entry else "")
+        self._detail_meta.setText(
+            f"Автор: {preview.author} · ZapretXmel {preview.minimum} и новее" if preview else ""
+        )
+        self._description.setText(preview.description if preview else "")
+        self._add.setVisible(catalog and entry is not None)
+        self._gallery.set_entry(entry)
+        if self._styled_row is not None:
+            self._styled_row.setStyleSheet("")
+            self._styled_row = None
+        item = self._choices.currentItem()
+        row = self._choices.itemWidget(item) if item else None
+        if catalog and row is not None:
+            accent = row.property("accent") or BRAND["orange"]
+            colour = QColor(accent)
+            fill = f"rgba({colour.red()}, {colour.green()}, {colour.blue()}, 38)"
+            row.setStyleSheet(
+                f"QWidget#ShellRow {{ background: {fill}; border-left: 2px solid {accent}; }}"
+            )
+            self._styled_row = row
 
     def _current(self) -> str:
         item = self._choices.currentItem()
@@ -260,17 +334,29 @@ class ShellPicker(QDialog):
     def _reload(self, selected: str) -> None:
         saved = self._window.settings.desktop_shell
         catalog = self._tabs.current() == "catalog"
+        available = self._catalog or {}
         if catalog:
-            names = [name for name in self._catalog or () if name not in self._library()]
-            entries = [(f"github:{name}", name, "Из каталога GitHub") for name in names]
+            query = self._search.text().strip().casefold()
+            entries = []
+            for entry in sorted(available.values(), key=lambda item: item.title.casefold()):
+                if entry.name in self._library():
+                    continue
+                preview = entry.preview
+                subtitle = preview.author if preview else "Из каталога GitHub"
+                description = preview.description if preview else ""
+                if query in f"{entry.title} {subtitle} {description}".casefold():
+                    entries.append((f"github:{entry.name}", entry.title, subtitle, entry))
         else:
-            entries = [("", "Стандартный интерфейс", "Основное окно ZapretXmel")]
-            entries.extend(
-                (f"github:{name}", name, "Из каталога GitHub") for name in self._library()
-            )
+            entries = [("", "Стандартный интерфейс", "Основное окно ZapretXmel", None)]
+            for name in self._library():
+                entry = available.get(name, community_ui.Entry(name))
+                source = entry.preview.author if entry.preview else "Из каталога GitHub"
+                entries.append((f"github:{name}", entry.title, source, entry))
+        self._choices.blockSignals(True)
+        self._styled_row = None
         self._choices.clear()
         selection = 0
-        for index, (choice, title, source) in enumerate(entries):
+        for index, (choice, title, source, entry) in enumerate(entries):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title} — {source}")
             item.setData(Qt.ItemDataRole.UserRole, choice)
@@ -279,12 +365,24 @@ class ShellPicker(QDialog):
             row = QWidget()
             row.setObjectName("ShellRow")
             row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            row.setProperty("accent", entry.preview.accent if entry and entry.preview else "")
             layout = QHBoxLayout(row)
             layout.setContentsMargins(12, 3, 12, 3)
+            if entry is not None and entry.icon:
+                pixmap = read_pixmap(entry.icon, 256)
+                if not pixmap.isNull():
+                    icon = QLabel()
+                    icon.setPixmap(pixmap.scaled(
+                        34, 34, Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    ))
+                    layout.addWidget(icon)
             labels = QVBoxLayout()
             labels.setSpacing(2)
+            labels.setContentsMargins(0, 0, 0, 0)
             labels.addWidget(QLabel(title, textFormat=Qt.TextFormat.PlainText))
-            subtitle = QLabel(source)
+            subtitle = QLabel(source, textFormat=Qt.TextFormat.PlainText)
             subtitle.setObjectName("Muted")
             labels.addWidget(subtitle)
             layout.addLayout(labels, 1)
@@ -296,8 +394,9 @@ class ShellPicker(QDialog):
             if choice == selected:
                 selection = index
         self._choices.setCurrentRow(selection)
+        self._choices.blockSignals(False)
         self._list_pages.setCurrentWidget(self._choices if entries else self._empty_catalog)
-        self._update_actions()
+        self._selection_changed()
 
     def _update_actions(self) -> None:
         choice = self._current()
@@ -320,7 +419,7 @@ class ShellPicker(QDialog):
             settings.save()
         except OSError:
             settings.community_shells, settings.desktop_shell = old_names, old_shell
-            self._status.setText("Не удалось сохранить список оболочек.")
+            self._message("Не удалось сохранить список оболочек.")
             log.warning("Не удалось сохранить список оболочек", exc_info=True)
             return False
         return True
@@ -374,10 +473,10 @@ class ShellPicker(QDialog):
             on_done(result)
 
     def _fetch_catalog(self) -> None:
-        self._run(community_ui.catalog, self._show_catalog)
+        self._run(community_ui.catalog_entries, self._show_catalog)
 
-    def _show_catalog(self, entries: dict[str, str]) -> None:
-        self._catalog = tuple(sorted(entries))
+    def _show_catalog(self, entries: list[community_ui.Entry]) -> None:
+        self._catalog = {entry.name: entry for entry in entries}
         if self._tabs.current() == "catalog":
             self._reload(self._current())
             self._catalog_status()
@@ -385,6 +484,7 @@ class ShellPicker(QDialog):
     def _message(self, text: str) -> None:
         empty = self._list_pages.currentWidget() is self._empty_catalog
         self._status.setText("" if empty else text)
+        self._status.setVisible(not empty and bool(text))
         if empty:
             self._empty_catalog.setText(text)
 
@@ -392,9 +492,12 @@ class ShellPicker(QDialog):
         if not self._catalog:
             text = "В каталоге пока нет пользовательских оболочек."
         elif not self._choices.count():
-            text = "Все оболочки из каталога уже добавлены."
+            text = (
+                "Ничего не найдено."
+                if self._search.text().strip() else "Все оболочки из каталога уже добавлены."
+            )
         else:
-            text = "Выберите оболочку, чтобы добавить её в свой список."
+            text = ""
         self._message(text)
 
     def _add_selected(self) -> None:
@@ -408,9 +511,7 @@ class ShellPicker(QDialog):
             self._status.setText("Оболочка добавлена. Нажмите «Применить», чтобы открыть её.")
 
     def _activate_selected(self) -> None:
-        if self._tabs.current() == "catalog":
-            self._add_selected()
-        else:
+        if self._tabs.current() == "library":
             self._open_selected()
 
     def _open_selected(self) -> None:

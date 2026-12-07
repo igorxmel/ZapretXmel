@@ -618,7 +618,7 @@ class AutoPickView(QWidget):
         self._resume_button.hide()
         self._launch(specs, "services", chosen, done=unfinished.scores)
 
-    def _start(self, *, shell: bool = False) -> None:
+    def _start(self, *, shell: bool = False, adaptive: bool = False) -> None:
         """Отклик — сразу, подготовка — следующим кадром.
 
         Раньше кнопка 2–3 секунды не отвечала: до запуска окно читало все стратегии и
@@ -626,14 +626,14 @@ class AutoPickView(QWidget):
         """
         self._start_button.setEnabled(False)
         self._start_button.setText("Готовлю подбор…")
-        QTimer.singleShot(0, lambda: self._start_now(shell=shell))
+        QTimer.singleShot(0, lambda: self._start_now(shell=shell, adaptive=adaptive))
 
     def _ready(self) -> None:
         """Кнопка снова «Запустить подбор» — подбор так и не начался."""
         self._start_button.setText(START_TEXT)
         self._start_button.setEnabled(True)
 
-    def _start_now(self, *, shell: bool = False) -> None:
+    def _start_now(self, *, shell: bool = False, adaptive: bool = False) -> None:
         if not self.controller.require_core_admin():
             self._ready()
             return
@@ -674,7 +674,7 @@ class AutoPickView(QWidget):
             self._suite_task.start()
             return
 
-        tune = not shell and mode == "services" and self._adaptive.isChecked()
+        tune = mode == "services" and (adaptive if shell else self._adaptive.isChecked())
         stop_early = not tune and self._stops_early(mode)
         if stop_early:
             names = repair.ordered(
