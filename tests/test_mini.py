@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QByteArray
+from PyQt6.QtGui import QTextDocument
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QApplication
 
@@ -147,7 +148,9 @@ def test_questions_unfold_one_by_one(app: QApplication) -> None:
     assert first.button.isChecked() and not second.button.isChecked()
     second.button.click()
     assert second.button.isChecked()
-    assert "не прячет ваш адрес" in second.answer.toPlainText()
+    rendered = QTextDocument()
+    rendered.setHtml(second.answer.text())
+    assert "не прячет ваш адрес" in rendered.toPlainText()
 
 
 def test_faq_is_split_into_questions() -> None:
