@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
+from types import SimpleNamespace
+
 import pytest
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
@@ -12,6 +16,7 @@ from PyQt6.QtWidgets import QApplication
 from app import __version__
 from app.core import updates
 from app.core.config import Settings
+from app.ui import frameless
 from app.ui.shell import MainWindow
 from app.ui.theme.tokens import SIZE
 
@@ -79,3 +84,29 @@ def test_overview_keeps_the_mini_window(window: MainWindow) -> None:
     window.navigate("dashboard")
 
     assert window._compact
+
+
+@pytest.mark.skipif(not frameless.WINDOWS, reason="Сообщение Win32")
+def test_native_frame_uses_message_handle_before_qt_win_id(monkeypatch) -> None:
+    rect = frameless._NcCalcSizeParams()
+    rect.rgrc[0].right = 100
+    rect.rgrc[0].bottom = 120
+    msg = wintypes.MSG()
+    msg.hWnd = 123
+    msg.message = frameless.WM_NCCALCSIZE
+    msg.wParam = 1
+    msg.lParam = ctypes.addressof(rect)
+    handles = []
+
+    def is_zoomed(handle):
+        handles.append(handle.value)
+        return True
+
+    monkeypatch.setattr(ctypes.windll.user32, "IsZoomed", is_zoomed)
+    monkeypatch.setattr(frameless, "frame_border", lambda: 5)
+    pending = SimpleNamespace(_native_frame=True, winId=lambda: None)
+    handle_event = frameless.FramelessWindow.nativeEvent
+    assert handle_event(pending, b"windows_generic_MSG", ctypes.addressof(msg)) == (True, 0)
+    assert handles == [123]
+    assert rect.rgrc[0].top == 5 and rect.rgrc[0].right == 95
+    assert handle_event(pending, b"windows_generic_MSG", None) == (False, 0)

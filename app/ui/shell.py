@@ -370,7 +370,7 @@ class MainWindow(FramelessWindow):
         # Немного меньше рабочей области: окно должно читаться как окно, а
         # не как что-то, развёрнутое во весь экран.
         width = min(SIZE["window_width"], int(free.width() * 0.94))
-        height = min(SIZE["window_height"], int(free.height() * 0.94))
+        height = min(SIZE["window_height"], int(free.height() * 0.96))
 
         self.setMinimumSize(
             min(SIZE["window_min_width"], width),

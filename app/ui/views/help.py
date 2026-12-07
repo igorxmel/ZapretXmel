@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, QSize, Qt, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QFont, QPainter
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QPainter, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -12,9 +12,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QStackedWidget,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -22,7 +20,7 @@ from PyQt6.QtWidgets import (
 from app.core import guide
 from app.ui.frameless import FramelessWindow, svg_renderer
 from app.ui.theme.tokens import BRAND, COLORS, SPACE
-from app.ui.widgets import TabStrip, set_markdown
+from app.ui.widgets import TabStrip, style_markdown_links
 
 
 class StepNumber(QWidget):
@@ -100,33 +98,32 @@ class Tip(QFrame):
         layout.addWidget(body)
 
 
-class AnswerText(QTextBrowser):
-    """Ответ в разметке, ровно по высоте текста: прокрутка у страницы, а не у ответа."""
+class AnswerText(QLabel):
+    """Текст ответа с переносом строк внутри прокручиваемой страницы."""
 
     def __init__(self, markdown: str, parent: QWidget | None = None):
         super().__init__(parent)
+        self._markdown: str | None = markdown
         self.setObjectName("HelpAnswer")
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setWordWrap(True)
         self.setOpenExternalLinks(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        set_markdown(self, markdown)
-        self.document().setDocumentMargin(0)
+        self.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        )
 
-    def _fit(self) -> None:
-        self.document().setTextWidth(self.viewport().width())
-        # Поля и рамка из общей таблицы стилей: без них последняя строка обрезалась.
-        chrome = self.height() - self.viewport().height()
-        self.setFixedHeight(int(self.document().size().height()) + chrome + 2)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 — имя задано Qt
-        super().resizeEvent(event)
-        self._fit()
-
-    def showEvent(self, event) -> None:  # noqa: N802 — имя задано Qt
-        super().showEvent(event)
-        self._fit()
+    def render(self) -> None:
+        if self._markdown is None:
+            return
+        document = QTextDocument()
+        document.setMarkdown(self._markdown)
+        style_markdown_links(document)
+        # Размер и гарнитура берутся из текущей темы QLabel, а не из QTextDocument.
+        body = document.toHtml().split("<body", 1)[1].split(">", 1)[1]
+        self.setText(body.rsplit("</body>", 1)[0])
+        self._markdown = None
 
 
 class QuestionButton(QPushButton):
@@ -188,6 +185,8 @@ class FaqItem(QFrame):
 
     def set_open(self, opened: bool) -> None:
         self.button.setChecked(opened)
+        if opened:
+            self.answer.render()
         self._holder.setVisible(opened)
         self.setProperty("open", opened)
         self.style().unpolish(self)

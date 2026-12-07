@@ -153,7 +153,7 @@ SIZE: Final[dict[str, int]] = {
     "window_min_width": 1060,
     "window_min_height": 700,
     "window_width": 1320,
-    "window_height": 880,
+    "window_height": 960,
     "mini_width": 400,
     "mini_height": 820,
     "row_height": 30,

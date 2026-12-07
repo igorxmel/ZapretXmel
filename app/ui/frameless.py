@@ -441,7 +441,7 @@ class FramelessWindow(QWidget):
             polish.fade_window(self)
 
     def nativeEvent(self, kind, message):  # noqa: N802 — имя задано Qt
-        if not self._native_frame or kind != b"windows_generic_MSG":
+        if not self._native_frame or kind != b"windows_generic_MSG" or not message:
             return False, 0
 
         msg = wintypes.MSG.from_address(int(message))
@@ -449,6 +449,8 @@ class FramelessWindow(QWidget):
         # Размер окна теперь ограничивает Windows, а про наш минимум он не
         # знает — без этого окно сжимается до нечитаемой каши.
         if msg.message == WM_GETMINMAXINFO:
+            if not msg.lParam:
+                return False, 0
             ratio = self.devicePixelRatioF()
             limits = _MinMaxInfo.from_address(msg.lParam)
             limits.ptMinTrackSize.x = int(self.minimumWidth() * ratio)
@@ -463,7 +465,12 @@ class FramelessWindow(QWidget):
         # из развёрнутого состояния перетаскиванием, Qt узнаёт об этом позже и
         # isMaximized() ещё отвечает «да» — в вычтенной полосе система успевает
         # нарисовать второй заголовок поверх нашего.
-        if msg.wParam and ctypes.windll.user32.IsZoomed(int(self.winId())):
+        # HWND уже указан в сообщении. У Qt winId() во время создания окна
+        # может ещё отсутствовать, а его вызов меняет состояние нативного окна.
+        if (
+            msg.wParam and msg.hWnd and msg.lParam
+            and ctypes.windll.user32.IsZoomed(wintypes.HWND(msg.hWnd))
+        ):
             border = frame_border()
             rect = _NcCalcSizeParams.from_address(msg.lParam).rgrc[0]
             rect.left += border

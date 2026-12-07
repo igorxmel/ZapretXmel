@@ -769,7 +769,7 @@ def build_stylesheet() -> str:
     }}
     QPushButton#HelpQuestion:hover {{ background: {c["surface_hover"]}; }}
 
-    QTextBrowser#HelpAnswer {{
+    QLabel#HelpAnswer {{
         background: transparent;
         border: none;
         font-family: {FONTS["ui"]};

@@ -135,7 +135,10 @@ def set_markdown(view, text: str) -> None:
     view.document().setDefaultStyleSheet(f"code {{ color: {COLORS['text_dim']}; }}")
     view.setMarkdown(text)
 
-    document = view.document()
+    style_markdown_links(view.document())
+
+
+def style_markdown_links(document) -> None:
     highlight = QTextCharFormat()
     highlight.setForeground(QColor(BRAND["orange"]))
 
