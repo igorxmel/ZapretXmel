@@ -1697,7 +1697,7 @@
       <button class="btn" id="btn-report-copy" type="button">Скопировать отчёт</button>
       <div class="action-cluster">
         <button class="btn" data-close-modal="report-modal" type="button">Отмена</button>
-        <button class="btn primary" id="btn-report-github" type="button">Скопировать и открыть GitHub</button>
+        <button class="btn primary" id="btn-report-github" type="button">Ссылка на GitHub</button>
       </div>
     </div>
   </div>
@@ -1715,6 +1715,21 @@
     <div class="pane-footer-actions end">
       <button class="btn" id="btn-confirm-cancel" type="button">Отмена</button>
       <button class="btn primary" id="btn-confirm-ok" type="button">Подтвердить</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="external-link-modal" role="dialog" aria-modal="true" aria-labelledby="external-link-title">
+  <div class="modal-card">
+    <div class="row-between">
+      <h2 id="external-link-title">Внешняя ссылка</h2>
+      <button class="wbtn" data-close-modal="external-link-modal" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <p class="list-sub">Скопируйте ссылку и откройте её в браузере.</p>
+    <textarea class="zx-textarea mono" id="external-link-url" aria-label="Адрес ссылки" rows="2" readonly></textarea>
+    <div class="pane-footer-actions end">
+      <button class="btn" data-close-modal="external-link-modal" type="button">Закрыть</button>
+      <button class="btn primary" id="btn-copy-external-link" type="button">Скопировать ссылку</button>
     </div>
   </div>
 </div>

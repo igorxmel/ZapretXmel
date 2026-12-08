@@ -258,7 +258,7 @@
      ========================================================================= */
   const REPO_URL = 'https://github.com/igorxmel/ZapretXmel';
   const ISSUES_URL = `${REPO_URL}/issues/new?template=bug.yml`;
-  const FORUM_URL = 'https://t.me/zapretxmel_forum';
+  const FORUM_URL = 'https://t.me/XmelNet';
 
   const NAV_ITEMS = [
     { id: 'dashboard', label: 'Обзор', railLabel: 'Обзор', icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
@@ -667,6 +667,15 @@
     const m = $(id);
     if (!m) return;
     m.classList.remove('open');
+  }
+
+  function showExternalLink(title, url) {
+    $('external-link-title').textContent = title;
+    const field = $('external-link-url');
+    field.value = url;
+    openModal('external-link-modal');
+    field.focus();
+    field.select();
   }
 
   function closeTopModal() {
@@ -1840,7 +1849,7 @@
               f.detail ? el('div', { className: 'list-sub', text: f.detail }) : null
             ),
             el('div', { className: 'action-cluster' },
-              f.link ? el('button', { className: 'btn btn-xs', type: 'button', text: 'Подробности', onClick: () => window.open(f.link, '_blank', 'noopener') }) : null,
+              f.link ? el('button', { className: 'btn btn-xs', type: 'button', text: 'Подробности', onClick: () => showExternalLink('Подробности проверки', f.link) }) : null,
               f.fixable !== false ? el('button', { className: 'btn primary btn-xs', type: 'button', text: f.fixLabel || 'Исправить', onClick: () => handleDiagnosticFix(f) }) : null
             )
           )
@@ -3095,7 +3104,7 @@
       $('btn-swatch-pop').setAttribute('aria-expanded', String(open));
     });
 
-    $('btn-github').addEventListener('click', () => window.open(REPO_URL, '_blank', 'noopener'));
+    $('btn-github').addEventListener('click', () => showExternalLink('ZapretXmel на GitHub', REPO_URL));
     $('btn-mini-toggle').addEventListener('click', () => setMiniMode(true));
     $('btn-mini-expand').addEventListener('click', () => setMiniMode(false));
     $('btn-win-min').addEventListener('click', () => showToast('Окно свёрнуто в трей (демо)'));
@@ -3610,7 +3619,7 @@
       renderHelpAndReleases();
       openModal('whatsnew-modal');
     });
-    $('btn-whatsnew-all').addEventListener('click', () => window.open(`${REPO_URL}/releases`, '_blank', 'noopener'));
+    $('btn-whatsnew-all').addEventListener('click', () => showExternalLink('История релизов', `${REPO_URL}/releases`));
 
     document.querySelectorAll('#upd-comp-seg .seg-btn').forEach((b) => {
       b.addEventListener('click', () => { state.updateCompTab = b.dataset.updComp; renderUpdatesView(); });
@@ -3918,12 +3927,12 @@
       }
     });
     $('btn-report-copy').addEventListener('click', () => copyToClipboard($('report-preview-text').value, 'Отчёт скопирован'));
-    $('btn-report-github').addEventListener('click', async () => {
-      await copyToClipboard($('report-preview-text').value, 'Отчёт скопирован — вставьте его на GitHub');
-      window.open(ISSUES_URL, '_blank', 'noopener');
+    $('btn-report-github').addEventListener('click', () => showExternalLink('Сообщить об ошибке', ISSUES_URL));
+    $('btn-copy-external-link').addEventListener('click', () => {
+      copyToClipboard($('external-link-url').value, 'Ссылка скопирована');
     });
-    $('btn-sup-forum').addEventListener('click', () => window.open(FORUM_URL, '_blank', 'noopener'));
-    $('btn-sup-star').addEventListener('click', () => window.open(REPO_URL, '_blank', 'noopener'));
+    $('btn-sup-forum').addEventListener('click', () => showExternalLink('Форум ZapretXmel', FORUM_URL));
+    $('btn-sup-star').addEventListener('click', () => showExternalLink('ZapretXmel на GitHub', REPO_URL));
     $('btn-sup-share').addEventListener('click', () => copyToClipboard(REPO_URL, 'Ссылка для друзей скопирована'));
 
     // Logs
@@ -4033,7 +4042,7 @@
       renderHelpAndReleases();
       openModal('help-modal');
     });
-    $('btn-help-forum').addEventListener('click', () => window.open(FORUM_URL, '_blank', 'noopener'));
+    $('btn-help-forum').addEventListener('click', () => showExternalLink('Форум ZapretXmel', FORUM_URL));
     $('btn-help-bug').addEventListener('click', () => { closeModal('help-modal'); switchTab('support'); });
 
     document.querySelectorAll('[data-close-modal]').forEach((b) => {

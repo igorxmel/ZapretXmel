@@ -72,9 +72,9 @@
     "actionAlignment": "right"
   },
   "files": {
-    "index.html": "d47fc8aa15bdd227d4f188614f13ccfd62092ccd5db3fc12688fbce313a09502",
+    "index.html": "0e0821c3af68f15b930b48849ca55e9d95a242f66dea404f56aff5f9dccf246b",
     "style.css": "4d70ecbf38102331d8e3729ef418f32ae7ae85f1ac9795de9acf5956c9a2a979",
-    "app.js": "22b8cbcea153cac4d4d180fff64941a9b3993d790c7567f087829fd1f6fca7a1",
+    "app.js": "af1ae48b6b2042fae295c920baf63bdc2fd79571407da295b5ac0386a51cacf1",
     "theme-init.js": "ede695ae2eabb9be03d5afb8c72e164294234d103950257cf02e8be8d6bfce4f"
   }
 }
