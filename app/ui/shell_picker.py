@@ -11,6 +11,7 @@ from threading import Thread
 from PyQt6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
+    QLocale,
     QPointF,
     QRectF,
     QSize,
@@ -38,7 +39,7 @@ from app.core import community_ui, ui_packages
 from app.ui import dialogs, motion
 from app.ui.frameless import FramelessWindow
 from app.ui.shell_gallery import ShellGallery, read_pixmap
-from app.ui.theme.tokens import BRAND, COLORS, SPACE
+from app.ui.theme.tokens import BRAND, SPACE
 from app.ui.web_demo import start_demo
 from app.ui.widgets import TabStrip
 
@@ -154,6 +155,7 @@ class ShellCatalogButton(QPushButton):
 
 class ShellPicker(FramelessWindow):
     _completed = pyqtSignal(object, object, str)
+    _catalog_completed = pyqtSignal(object, str)
 
     def __init__(self, window):
         title = "Оболочки сообщества"
@@ -162,6 +164,8 @@ class ShellPicker(FramelessWindow):
         self._window = window
         self._busy = False
         self._catalog: dict[str, community_ui.Entry] | None = None
+        self._catalog_loading = False
+        self._catalog_completed.connect(self._finish_catalog)
         self._styled_row: QWidget | None = None
         self._completed.connect(self._finished)
         self.setMinimumSize(620, 550)
@@ -246,23 +250,21 @@ class ShellPicker(FramelessWindow):
         self._choices.style().polish(self._choices)
         self._refresh.setVisible(catalog)
         self._search.setVisible(catalog)
-        self._details.setVisible(catalog)
-        if catalog:
-            self._sidebar.setFixedWidth(216)
-        else:
-            self._sidebar.setMinimumWidth(0)
-            self._sidebar.setMaximumWidth(16777215)
         self._add.setVisible(catalog)
         self._status.setVisible(not catalog)
         self._remove.setVisible(not catalog)
         self._open.setVisible(not catalog)
-        self._reload("" if catalog else self._window.settings.desktop_shell)
+        previous = self._current()
+        selected = self._window.settings.desktop_shell
+        if previous.startswith("github:") and previous[7:] in self._library():
+            selected = previous
+        self._reload("" if catalog else selected)
         if not catalog:
             self._status.setText("Выбранная оболочка заменяет главное окно программы.")
-        elif self._catalog is None:
-            self._fetch_catalog()
-        else:
+        elif self._catalog is not None:
             self._catalog_status()
+        if self.isVisible() and self._catalog is None and (catalog or self._library()):
+            self._fetch_catalog()
 
     def _build_details(self) -> QWidget:
         panel = QFrame()
@@ -301,11 +303,21 @@ class ShellPicker(FramelessWindow):
     def _selection_changed(self) -> None:
         self._update_actions()
         catalog = self._tabs.current() == "catalog"
-        entry = (self._catalog or {}).get(self._current()[7:]) if catalog else None
+        choice = self._current()
+        entry = (self._catalog or {}).get(choice[7:]) if choice else None
+        if entry is None and choice:
+            entry = community_ui.Entry(choice[7:])
         preview = entry.preview if entry else None
+        self._details.setVisible(catalog or entry is not None)
+        if catalog or entry is not None:
+            self._sidebar.setFixedWidth(216)
+        else:
+            self._sidebar.setMinimumWidth(0)
+            self._sidebar.setMaximumWidth(16777215)
         self._detail_title.setText(entry.title if entry else "")
         self._detail_meta.setText(
-            f"Автор: {preview.author} · ZapretXmel {preview.minimum} и новее" if preview else ""
+            f"Автор: {preview.author} · ZapretXmel {preview.minimum} и новее"
+            f" · {self._package_size(entry)}" if preview else ""
         )
         self._description.setText(preview.description if preview else "")
         self._add.setVisible(catalog and entry is not None)
@@ -315,7 +327,7 @@ class ShellPicker(FramelessWindow):
             self._styled_row = None
         item = self._choices.currentItem()
         row = self._choices.itemWidget(item) if item else None
-        if catalog and row is not None:
+        if entry is not None and row is not None:
             accent = row.property("accent") or BRAND["orange"]
             colour = QColor(accent)
             fill = f"rgba({colour.red()}, {colour.green()}, {colour.blue()}, 38)"
@@ -330,6 +342,11 @@ class ShellPicker(FramelessWindow):
 
     def _library(self) -> list[str]:
         return self._window.settings.community_shells
+
+    @staticmethod
+    def _package_size(entry: community_ui.Entry) -> str:
+        size = entry.preview.package_bytes if entry.preview else None
+        return QLocale().formattedDataSize(size, 1) if size is not None else "Размер неизвестен"
 
     def _reload(self, selected: str) -> None:
         saved = self._window.settings.desktop_shell
@@ -360,7 +377,7 @@ class ShellPicker(FramelessWindow):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title} — {source}")
             item.setData(Qt.ItemDataRole.UserRole, choice)
-            item.setSizeHint(QSize(0, 57))
+            item.setSizeHint(QSize(0, 65))
             self._choices.addItem(item)
             row = QWidget()
             row.setObjectName("ShellRow")
@@ -381,15 +398,14 @@ class ShellPicker(FramelessWindow):
             labels = QVBoxLayout()
             labels.setSpacing(2)
             labels.setContentsMargins(0, 0, 0, 0)
-            labels.addWidget(QLabel(title, textFormat=Qt.TextFormat.PlainText))
-            subtitle = QLabel(source, textFormat=Qt.TextFormat.PlainText)
+            labels.addWidget(QLabel(title, textFormat=Qt.TextFormat.PlainText, wordWrap=True))
+            metadata = f"{source} · {self._package_size(entry)}" if entry else source
+            if not catalog and choice == saved:
+                metadata = f"Основная · {metadata}"
+            subtitle = QLabel(metadata, textFormat=Qt.TextFormat.PlainText, wordWrap=True)
             subtitle.setObjectName("Muted")
             labels.addWidget(subtitle)
             layout.addLayout(labels, 1)
-            if not catalog and choice == saved:
-                current = QLabel("Основная")
-                current.setStyleSheet(f"color: {COLORS['success']};")
-                layout.addWidget(current)
             self._choices.setItemWidget(item, row)
             if choice == selected:
                 selection = index
@@ -405,7 +421,7 @@ class ShellPicker(FramelessWindow):
             and (bool(choice) or bool(self._window.settings.desktop_shell))
         )
         self._remove.setEnabled(not self._busy and choice.startswith("github:"))
-        self._refresh.setEnabled(not self._busy)
+        self._refresh.setEnabled(not self._busy and not self._catalog_loading)
         self._add.setEnabled(not self._busy and choice.startswith("github:"))
         self._tabs.setEnabled(not self._busy)
 
@@ -473,12 +489,36 @@ class ShellPicker(FramelessWindow):
             on_done(result)
 
     def _fetch_catalog(self) -> None:
-        self._run(community_ui.catalog_entries, self._show_catalog)
+        if self._catalog_loading:
+            return
+        self._catalog_loading = True
+        self._update_actions()
+        if self._tabs.current() == "catalog":
+            self._message("Загружаю каталог…")
+
+        def fetch():
+            try:
+                entries, error = community_ui.catalog_entries(), ""
+            except ui_packages.PackageError as failure:
+                entries, error = None, str(failure)
+            with suppress(RuntimeError):
+                self._catalog_completed.emit(entries, error)
+
+        Thread(target=fetch, daemon=True).start()
+
+    def _finish_catalog(self, entries, error: str) -> None:
+        self._catalog_loading = False
+        self._update_actions()
+        if error:
+            if self._tabs.current() == "catalog":
+                self._message(error)
+        else:
+            self._show_catalog(entries)
 
     def _show_catalog(self, entries: list[community_ui.Entry]) -> None:
         self._catalog = {entry.name: entry for entry in entries}
+        self._reload(self._current())
         if self._tabs.current() == "catalog":
-            self._reload(self._current())
             self._catalog_status()
 
     def _message(self, text: str) -> None:
@@ -507,7 +547,6 @@ class ShellPicker(FramelessWindow):
             return
         if self._save_library([*self._library(), name]):
             self._tabs.select("library")
-            self._choices.setCurrentRow(self._choices.count() - 1)
             self._status.setText("Оболочка добавлена. Нажмите «Применить», чтобы открыть её.")
 
     def _activate_selected(self) -> None:

@@ -6,6 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 
+PACKAGE_LIMIT = 2 * 1024 * 1024 + 64 * 1024
 IMAGE_LIMIT = 2 * 1024 * 1024
 ICON_LIMIT = 128 * 1024
 GIF_LIMIT = 6 * 1024 * 1024
@@ -37,6 +38,7 @@ class Preview:
     video: Media | None = None
     poster: Media | None = None
     gif: Media | None = None
+    package_bytes: int | None = None
 
 
 def _text(data: dict, key: str, limit: int, *, required: bool = True) -> str:
@@ -88,7 +90,14 @@ def parse_preview(data: object) -> Preview:
         raise ValueError("Для видео нужна отдельная обложка.")
     poster = _media(data["poster"], images, IMAGE_LIMIT) if video else None
     gif = _media(data["gif"], (".gif",), GIF_LIMIT) if "gif" in data else None
-    return Preview(title, author, description, minimum, accent, shots, icon, video, poster, gif)
+    package_bytes = data.get("packageBytes")
+    if "packageBytes" in data and (
+        type(package_bytes) is not int or not 1 <= package_bytes <= PACKAGE_LIMIT
+    ):
+        raise ValueError("Размер пакета указывается в байтах в поле packageBytes.")
+    return Preview(
+        title, author, description, minimum, accent, shots, icon, video, poster, gif, package_bytes,
+    )
 
 
 def parse_previews(index: dict, packages: dict) -> dict[str, Preview]:
