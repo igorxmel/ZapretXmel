@@ -602,3 +602,47 @@ def test_closed_session_returns_409_instead_of_runtime_error(cold_shell) -> None
     status, data = _http_call(cold_shell.app, cold_shell.server, "GET", "state")
     assert status == 409
     assert "Сеанс" in data["error"]
+
+
+def test_navigation_mark_stays_on_current_page_after_window_reopens(cold_shell):
+    window = cold_shell.window
+    window.show()
+    cold_shell.app.processEvents()
+    window.navigate("settings")
+    window.hide()
+    window.show()
+    cold_shell.app.processEvents()
+    assert window._stack.currentWidget() is window.views["settings"]
+    assert window._nav_buttons["settings"].isChecked()
+    assert window._sidebar.get_mark_y() == window._nav_buttons["settings"].y()
+
+
+def test_dashboard_remembers_ai_dns_consent_across_toggles(cold_shell, monkeypatch):
+    from app.core import ai_dns
+
+    view = cold_shell.window.views["dashboard"]
+    calls = []
+    answers = iter((False, True))
+    monkeypatch.setattr(cold_shell.window.controller, "require_core_admin", lambda: True)
+    monkeypatch.setattr(hosts, "ai_enabled", lambda: bool(calls and calls[-1]))
+    monkeypatch.setattr(hosts, "status", lambda: SimpleNamespace(readable=True))
+    monkeypatch.setattr(dialogs, "confirm_ai_dns", lambda *_args: next(answers))
+
+    def apply(enabled):
+        calls.append(enabled)
+        return 0, ()
+
+    monkeypatch.setattr(ai_dns, "set_enabled", apply)
+    view._reload_ai_dns()
+    view._toggle_ai_dns()
+    assert not calls and not Settings.load().ai_dns_confirmed
+
+    for enabled in (True, False, True):
+        view._toggle_ai_dns()
+        deadline = time.monotonic() + 3
+        while not view._ai_dns.button.isEnabled() and time.monotonic() < deadline:
+            cold_shell.app.processEvents()
+            time.sleep(0.005)
+        assert view._ai_dns_task is None and calls[-1] == enabled
+        assert Settings.load().ai_dns_confirmed
+    assert calls == [True, False, True]
