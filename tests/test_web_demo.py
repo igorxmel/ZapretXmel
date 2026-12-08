@@ -142,3 +142,86 @@ def test_preferences_require_session_key_and_are_read_only(demo):
     assert request(server, "POST", path, auth, "{}") == 404
     assert request(server, "GET", path, auth) == 200
     assert calls == [("preferences", {})]
+
+
+def test_only_native_host_can_report_an_overload(demo):
+    from tools.webview_demo import claim, host_status
+
+    server, _ = demo
+    claim(str(server.server_port), server.launch_ticket)
+    assert not host_status(server.server_port, server.token, "high-load")
+    assert not server.host_fault
+    assert host_status(server.server_port, server.launch_ticket, "high-load")
+    assert server.host_fault
+
+
+def test_cpu_watch_requires_sustained_load_and_counts_children(monkeypatch):
+    from types import SimpleNamespace
+
+    from tools import webview_demo
+
+    now = 0.0
+    spent = 0.0
+
+    class Process:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def children(self, *, recursive):
+            assert recursive
+            return [Process(2)]
+
+        def create_time(self):
+            return 0.0
+
+        def cpu_times(self):
+            return SimpleNamespace(user=spent / 2, system=0.0)
+
+    monkeypatch.setattr(webview_demo.psutil, "Process", Process)
+    monkeypatch.setattr(webview_demo, "monotonic", lambda: now)
+    watch = webview_demo.CpuWatch(1)
+    assert not watch.overloaded()
+    now, spent = 10.0, 10.0
+    assert not watch.overloaded()
+    now += 1
+    assert not watch.overloaded()
+    for _ in range(24):
+        now += 1
+        spent += 1
+        assert not watch.overloaded()
+    now += 1
+    spent += 1
+    assert watch.overloaded()
+
+
+def test_preview_fixtures_isolated_state_and_no_real_install():
+    from app.ui.shell_fixture import FixtureApi
+    from app.ui.web_demo import ApiError
+
+    session = FixtureApi()
+    assert session.call("capabilities", {})["fixture"]
+    state = session.call("state", {})
+    assert state["core"] and state["proxyInstalled"] and state["proxy"]
+    session.call("set-proxy", {"enabled": False})
+    assert not session.call("state", {})["proxy"]
+    assert FixtureApi().call("state", {})["proxy"]
+    with pytest.raises(ApiError):
+        session.call("install-core", {})
+
+
+def test_overload_can_close_only_after_sustained_idle_background_load():
+    from tools.webview_demo import LoadGuard
+
+    load = LoadGuard()
+    load.hot.set()
+    assert not load.observe(minimized=False, media_idle=True, now=0)
+    assert not load.observe(minimized=False, media_idle=True, now=30)
+    assert not load.observe(minimized=True, media_idle=True, now=31)
+    assert not load.observe(minimized=True, media_idle=False, now=45)
+    assert not load.observe(minimized=True, media_idle=True, now=46)
+    assert not load.observe(minimized=True, media_idle=True, now=60)
+    load.hot.clear()
+    assert not load.observe(minimized=True, media_idle=True, now=61)
+    load.hot.set()
+    assert not load.observe(minimized=True, media_idle=True, now=62)
+    assert load.observe(minimized=True, media_idle=True, now=77)
