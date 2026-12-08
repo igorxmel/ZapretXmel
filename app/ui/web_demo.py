@@ -155,6 +155,7 @@ class DemoServer(HTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.claimed = False
         self.host_seen = 0.0
+        self.host_fault = ""
         self.host_closed = threading.Event()
         self.host_return = threading.Event()
         self.launch_ticket = secrets.token_urlsafe(32)
@@ -255,7 +256,9 @@ class DemoRequest(BaseHTTPRequestHandler):
         if self.path == f"{API}/claim-session":
             self._claim_session()
             return
-        if self.path in {f"{API}/host-ping", f"{API}/host-closed", f"{API}/host-return"}:
+        if self.path in {f"{API}/host-{event}" for event in (
+            "ping", "closed", "return", "high-load", "renderer-fault",
+        )}:
             self._host_status()
             return
         if not self._authorized():
@@ -301,6 +304,10 @@ class DemoRequest(BaseHTTPRequestHandler):
             self.server.host_closed.set()
         elif self.path == f"{API}/host-return":
             self.server.host_return.set()
+        elif self.path == f"{API}/host-high-load":
+            self.server.host_fault = "Оболочка долго нагружала процессор."
+        elif self.path == f"{API}/host-renderer-fault":
+            self.server.host_fault = "WebView2 перестал отвечать."
         self.server.host_seen = monotonic()
         self._json(200, {})
 
@@ -433,8 +440,16 @@ def start_demo(
         if server.host_return.is_set():
             window.use_standard_shell()
             return
+        fault = server.host_fault
+        if not fault and getattr(window, "_web_ui_active", False) and now - server.host_seen > 8:
+            fault = "Связь с оболочкой прервалась."
+        if fault:
+            log.warning("Возврат к штатному интерфейсу. %s", fault)
+            window.use_standard_shell()
+            window.controller.error.emit(fault)
+            return
         if getattr(window, "_web_ui_active", False):
-            if server.host_closed.is_set() or now - server.host_seen > 8:
+            if server.host_closed.is_set():
                 return_to_standard()
             return
         if server.host_closed.is_set() or now >= deadline:

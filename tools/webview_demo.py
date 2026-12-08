@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import re
 import struct
 import sys
+from collections.abc import Callable
+from contextlib import suppress
 from getpass import getpass
 from http.client import HTTPConnection, HTTPException
+from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import urlsplit
+
+import psutil
 
 _SESSION_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 _CLAIM_BYTES = 2048
@@ -142,7 +148,7 @@ def host_status(port: int, ticket: str, event: str) -> bool:
 def install_return_bar(
     form, surface, on_return, style: dict | None = None,
     icons: dict[str, bytes] | None = None,
-) -> None:
+) -> Callable[[], None]:
     """Нативная панель остаётся вне области, которую рисует оболочка."""
     import System.Windows.Forms as forms
     from System.Drawing import (
@@ -306,20 +312,13 @@ def install_return_bar(
     tips.SetToolTip(action, action.AccessibleName)
     action.Disposed += lambda *_: tips.Dispose()
 
-    def confirm_hide():
-        title = "Скрыть значок возврата?"
-        instructions = (
-            "Значок появится снова при следующем открытии оболочки.\n\n"
-            "Нажмите правой кнопкой по значку ZapretXmel в трее и выберите "
-            "«Вернуться к стандартному интерфейсу»."
-        )
+    def confirm_action(title, instructions, accept_text, cancel_text):
         if high_contrast:
             answer = forms.MessageBox.Show(
                 form, instructions, title, forms.MessageBoxButtons.YesNo,
                 forms.MessageBoxIcon.Information, forms.MessageBoxDefaultButton.Button2,
             )
-            if answer != forms.DialogResult.Yes:
-                return
+            return answer == forms.DialogResult.Yes
         else:
             with forms.Form() as dialog:
                 dialog.Text = title
@@ -385,10 +384,10 @@ def install_return_bar(
                     dialog.Controls.Add(description)
 
                     cancel = forms.Button()
-                    cancel.Text = "Отмена"
+                    cancel.Text = cancel_text
                     cancel.DialogResult = forms.DialogResult.Cancel
                     accept = forms.Button()
-                    accept.Text = "Скрыть"
+                    accept.Text = accept_text
                     accept.DialogResult = forms.DialogResult.Yes
                     for button, x in ((cancel, 282), (accept, 365)):
                         style_button(button)
@@ -403,8 +402,17 @@ def install_return_bar(
                     dialog.AcceptButton = cancel
                     dialog.CancelButton = cancel
                     dialog.ActiveControl = cancel
-                    if dialog.ShowDialog(form) != forms.DialogResult.Yes:
-                        return
+                    return dialog.ShowDialog(form) == forms.DialogResult.Yes
+
+    def confirm_hide():
+        title = "Скрыть значок возврата?"
+        instructions = (
+            "Значок появится снова при следующем открытии оболочки.\n\n"
+            "Нажмите правой кнопкой по значку ZapretXmel в трее и выберите "
+            "«Вернуться к стандартному интерфейсу»."
+        )
+        if not confirm_action(title, instructions, "Скрыть", "Отмена"):
+            return
         controls = action.Parent
         action.Hide()
         controls.Width -= action.Width + action.Margin.Horizontal
@@ -440,6 +448,16 @@ def install_return_bar(
     )
     form.Controls.Add(chrome)
     surface.BringToFront()
+
+    def warn_load():
+        if confirm_action(
+            "Нагрузка оболочки",
+            "Оболочка долго нагружает процессор. Можно вернуться к стандартному интерфейсу.",
+            "Вернуться", "Остаться",
+        ):
+            request_return()
+
+    return warn_load
 
 
 def _caption_bitmaps(form, data: dict[str, bytes]) -> dict:
@@ -643,6 +661,7 @@ def extend_titlebar_to_top(form, user, hwnd: int) -> None:
 def isolate_webview(
     url: str, ready: Event, failed: Event, on_return, style: dict | None = None,
     icons: dict[str, bytes] | None = None,
+    browser_ids: list[int] | None = None, load: LoadGuard | None = None,
 ) -> None:
     """Устанавливает ограничения до первой навигации, даже при ошибке хоста."""
     from webview.guilib import initialize
@@ -651,6 +670,7 @@ def isolate_webview(
         raise RuntimeError("Нужен WebView2 Runtime.")
     from Microsoft.Web.WebView2.Core import (
         CoreWebView2PermissionState,
+        CoreWebView2ProcessFailedKind,
         CoreWebView2WebErrorStatus,
         CoreWebView2WebResourceContext,
     )
@@ -670,6 +690,8 @@ def isolate_webview(
             failed.set()
             return
         core = sender.CoreWebView2
+        if browser_ids is not None:
+            browser_ids.append(int(core.BrowserProcessId))
 
         def navigation(_, event):
             event.Cancel = not allowed(str(event.Uri))
@@ -707,8 +729,18 @@ def isolate_webview(
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
             core.WebResourceRequested += resource
             core.NavigationCompleted += completed
-            core.ProcessFailed += lambda *_: failed.set()
-            install_return_bar(_backend.form, sender, on_return, style, icons)
+            def process_failed(_, event):
+                if event.ProcessFailedKind in (
+                    CoreWebView2ProcessFailedKind.BrowserProcessExited,
+                    CoreWebView2ProcessFailedKind.RenderProcessExited,
+                    CoreWebView2ProcessFailedKind.RenderProcessUnresponsive,
+                ):
+                    failed.set()
+
+            core.ProcessFailed += process_failed
+            warn_load = install_return_bar(_backend.form, sender, on_return, style, icons)
+            if load is not None:
+                install_load_guard(_backend.form, core, load, warn_load)
             core.Navigate(url)
         except Exception:  # noqa: BLE001 — при неполной изоляции страница не запускается
             failed.set()
@@ -718,20 +750,159 @@ def isolate_webview(
     EdgeChrome.on_webview_ready = restrict
 
 
-def monitor_window(window, port: int, ticket: str, ready: Event, failed: Event) -> None:
+class CpuWatch:
+    """Считает CPU дерева только выделенного WebView2, в долях одного ядра."""
+
+    def __init__(self, browser_pid: int):
+        self._browser = psutil.Process(browser_pid)
+        self._sampled_at = monotonic()
+        self._samples: dict[tuple[int, float], float] = {}
+        self._hot = 0.0
+
+    def overloaded(self) -> bool:
+        now = monotonic()
+        elapsed = now - self._sampled_at
+        self._sampled_at = now
+        current = {}
+        with_parent = [self._browser, *self._browser.children(recursive=True)]
+        for process in with_parent:
+            try:
+                cpu = process.cpu_times()
+                current[(process.pid, process.create_time())] = cpu.user + cpu.system
+            except psutil.Error:
+                continue
+        spent = sum(max(0.0, used - self._samples.get(key, used))
+                    for key, used in current.items())
+        self._samples = current
+        # Короткую нагрузку при запуске и смене экрана пропускаем.
+        self._hot = self._hot + elapsed if spent >= 0.9 * elapsed > 0 else 0.0
+        return self._hot >= 25
+
+
+class LoadGuard:
+    """Решение о возврате принимает нативное окно по свежим замерам."""
+
+    def __init__(self):
+        self.hot = Event()
+        self.close = Event()
+        self.background_since: float | None = None
+        self.warned = False
+
+    def observe(self, *, minimized: bool, media_idle: bool, now: float) -> bool:
+        if not self.hot.is_set() or not minimized or not media_idle:
+            self.background_since = None
+            return False
+        if self.background_since is None:
+            self.background_since = now
+        return now - self.background_since >= 15
+
+
+_MEDIA_IDLE_SCRIPT = """!Array.from(document.querySelectorAll('audio, video, iframe'))
+    .some(element => element.tagName === 'IFRAME' || (!element.paused && !element.ended))"""
+
+
+def install_load_guard(form, core, load: LoadGuard, warn_load) -> None:
+    import System.Windows.Forms as forms
+
+    timer = forms.Timer()
+    timer.Interval = 1500
+    media_task = None
+
+    def reset_background(*_):
+        load.background_since = None
+        load.close.clear()
+
+    def tick(*_):
+        nonlocal media_task
+        minimized = form.WindowState == forms.FormWindowState.Minimized
+        if not load.hot.is_set() or not minimized:
+            reset_background()
+            media_task = None
+            if (load.hot.is_set() and form.ContainsFocus and not minimized
+                    and not load.warned):
+                load.warned = True
+                warn_load()
+            return
+
+        try:
+            if core.IsDocumentPlayingAudio:
+                reset_background()
+                media_task = None
+                return
+            if media_task is None:
+                media_task = core.ExecuteScriptAsync(_MEDIA_IDLE_SCRIPT)
+                return
+            if not media_task.IsCompleted:
+                reset_background()
+                return
+            idle = media_task.Status.ToString() == "RanToCompletion" and media_task.Result == "true"
+            media_task = core.ExecuteScriptAsync(_MEDIA_IDLE_SCRIPT)
+        except Exception:  # noqa: BLE001 — неизвестное состояние медиа допускает работу оболочки
+            reset_background()
+            media_task = None
+            return
+        if load.observe(minimized=minimized, media_idle=idle, now=monotonic()):
+            load.close.set()
+
+    def dispose(*_):
+        timer.Stop()
+        timer.Dispose()
+
+    timer.Tick += tick
+    form.Resize += reset_background
+    form.FormClosed += dispose
+    timer.Start()
+
+
+def _close_faulted_window(window, port: int, ticket: str, reason: str) -> None:
+    host_status(port, ticket, reason)
+    Thread(target=window.destroy, daemon=True).start()
+    # Нативное окно тоже может перестать принимать сообщения.
+    if not window.events.closed.wait(4):
+        os._exit(1)
+
+
+def monitor_window(
+    window, port: int, ticket: str, ready: Event, failed: Event, browser_ids: list[int],
+    load: LoadGuard,
+) -> None:
     started = monotonic()
     while not ready.wait(0.2):
-        if failed.is_set() or monotonic() - started > 15:
-            window.destroy()
+        if failed.is_set():
+            _close_faulted_window(window, port, ticket, "renderer-fault")
+            return
+        if monotonic() - started > 15:
+            _close_faulted_window(window, port, ticket, "renderer-fault")
             return
 
     if window.events.closed.is_set():
         return
     window.show()
     last_seen = monotonic()
+    watch = None
+    if browser_ids:
+        with suppress(psutil.Error):
+            watch = CpuWatch(browser_ids[0])
     while not window.events.closed.is_set():
-        if failed.is_set() or monotonic() - last_seen > 6:
+        if failed.is_set():
+            _close_faulted_window(window, port, ticket, "renderer-fault")
+            return
+        if monotonic() - last_seen > 6:
             window.destroy()
+            return
+        if watch is not None:
+            try:
+                hot = watch.overloaded()
+            except psutil.Error:
+                watch = None
+                load.hot.clear()
+            else:
+                if hot:
+                    load.hot.set()
+                else:
+                    load.hot.clear()
+        if load.hot.is_set() and load.close.is_set():
+            _close_faulted_window(window, port, ticket, "high-load")
             return
         if host_status(port, ticket, "ping"):
             last_seen = monotonic()
@@ -775,15 +946,21 @@ def main() -> int:
                 window.destroy()
 
         icons = load_caption_icons(url, style)
-        isolate_webview(url, ready, failed, return_to_standard, style, icons)
+        browser_ids: list[int] = []
+        load = LoadGuard()
+        isolate_webview(
+            url, ready, failed, return_to_standard, style, icons, browser_ids,
+            load if ticket else None,
+        )
         window = webview.create_window(
             "ZapretXmel · Пульт", width=760, height=660, min_size=(340, 460), hidden=bool(ticket)
         )
         if ticket:
-            webview.start(
-                monitor_window, (window, port, ticket, ready, failed),
-                gui="edgechromium", private_mode=True,
-            )
+            with TemporaryDirectory(prefix="zapret-shell-", ignore_cleanup_errors=True) as storage:
+                webview.start(
+                    monitor_window, (window, port, ticket, ready, failed, browser_ids, load),
+                    gui="edgechromium", private_mode=True, storage_path=storage,
+                )
         else:
             webview.start(gui="edgechromium", private_mode=True)
     except Exception:  # noqa: BLE001 — сообщение без адреса сеанса и ключа
