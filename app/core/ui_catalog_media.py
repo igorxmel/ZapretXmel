@@ -18,7 +18,7 @@ SHA256 = re.compile(r"[a-f0-9]{64}")
 @dataclass(frozen=True)
 class Media:
     file: str
-    sha256: str
+    sha256: str | None
     limit: int
 
     def verify(self, data: bytes) -> None:

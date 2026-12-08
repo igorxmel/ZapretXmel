@@ -19,7 +19,7 @@ from PyQt6.QtCore import (
     QVariantAnimation,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core import community_ui, ui_packages
+from app.core import community_ui, paths, standard_shell_preview, ui_packages
 from app.ui import dialogs, motion
 from app.ui.frameless import FramelessWindow
 from app.ui.shell_gallery import ShellGallery, read_pixmap
@@ -162,6 +162,8 @@ class ShellPicker(FramelessWindow):
         super().__init__(title, caption=title)
         self.setParent(window, self.windowFlags())
         self._window = window
+        self._standard = standard_shell_preview.entry(BRAND["orange"])
+        self._standard_icon = QIcon(str(paths.icon_file()))
         self._busy = False
         self._catalog: dict[str, community_ui.Entry] | None = None
         self._catalog_loading = False
@@ -307,6 +309,9 @@ class ShellPicker(FramelessWindow):
         entry = (self._catalog or {}).get(choice[7:]) if choice else None
         if entry is None and choice:
             entry = community_ui.Entry(choice[7:])
+        standard = not catalog and not choice
+        if standard:
+            entry = self._standard
         preview = entry.preview if entry else None
         self._details.setVisible(catalog or entry is not None)
         if catalog or entry is not None:
@@ -315,13 +320,21 @@ class ShellPicker(FramelessWindow):
             self._sidebar.setMinimumWidth(0)
             self._sidebar.setMaximumWidth(16777215)
         self._detail_title.setText(entry.title if entry else "")
-        self._detail_meta.setText(
-            f"Автор: {preview.author} · ZapretXmel {preview.minimum} и новее"
-            f" · {self._package_size(entry)}" if preview else ""
-        )
+        if standard and preview:
+            metadata = f"Автор: {preview.author} · Версия ZapretXmel {preview.minimum}"
+        elif preview:
+            metadata = (
+                f"Автор: {preview.author} · ZapretXmel {preview.minimum} и новее"
+                f" · {self._package_size(entry)}"
+            )
+        else:
+            metadata = ""
+        self._detail_meta.setText(metadata)
         self._description.setText(preview.description if preview else "")
         self._add.setVisible(catalog and entry is not None)
-        self._gallery.set_entry(entry)
+        self._gallery.set_entry(
+            entry, local_reader=standard_shell_preview.read_asset if standard else None,
+        )
         if self._styled_row is not None:
             self._styled_row.setStyleSheet("")
             self._styled_row = None
@@ -364,7 +377,7 @@ class ShellPicker(FramelessWindow):
                 if query in f"{entry.title} {subtitle} {description}".casefold():
                     entries.append((f"github:{entry.name}", entry.title, subtitle, entry))
         else:
-            entries = [("", "Стандартный интерфейс", "Основное окно ZapretXmel", None)]
+            entries = [("", self._standard.title, "Встроенная оболочка", self._standard)]
             for name in self._library():
                 entry = available.get(name, community_ui.Entry(name))
                 source = entry.preview.author if entry.preview else "Из каталога GitHub"
@@ -386,7 +399,11 @@ class ShellPicker(FramelessWindow):
             row.setProperty("accent", entry.preview.accent if entry and entry.preview else "")
             layout = QHBoxLayout(row)
             layout.setContentsMargins(12, 3, 12, 3)
-            if entry is not None and entry.icon:
+            if not choice:
+                icon = QLabel()
+                icon.setPixmap(self._standard_icon.pixmap(QSize(34, 34), self.devicePixelRatioF()))
+                layout.addWidget(icon)
+            elif entry is not None and entry.icon:
                 pixmap = read_pixmap(entry.icon, 256)
                 if not pixmap.isNull():
                     icon = QLabel()
@@ -399,7 +416,7 @@ class ShellPicker(FramelessWindow):
             labels.setSpacing(2)
             labels.setContentsMargins(0, 0, 0, 0)
             labels.addWidget(QLabel(title, textFormat=Qt.TextFormat.PlainText, wordWrap=True))
-            metadata = f"{source} · {self._package_size(entry)}" if entry else source
+            metadata = f"{source} · {self._package_size(entry)}" if choice else source
             if not catalog and choice == saved:
                 metadata = f"Основная · {metadata}"
             subtitle = QLabel(metadata, textFormat=Qt.TextFormat.PlainText, wordWrap=True)

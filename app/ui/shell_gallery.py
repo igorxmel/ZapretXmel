@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from functools import partial
 
-from PyQt6.QtCore import QBuffer, QIODevice, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QBuffer, QElapsedTimer, QIODevice, QSize, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QImageReader, QMovie, QPainter, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtMultimediaWidgets import QVideoWidget
@@ -25,7 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core import community_ui, ui_packages
+from app.core import community_ui, ui_catalog_media, ui_packages
 from app.ui.theme.tokens import BRAND, COLORS, SPACE
 from app.ui.widgets import icon_pixmap
 
@@ -50,7 +51,9 @@ def read_pixmap(data: bytes, limit: int = 3840, *, scaled: bool = True) -> QPixm
     return QPixmap.fromImage(reader.read())
 
 
-def _load_frames(entry: community_ui.Entry) -> list[tuple[str, bytes]]:
+def _load_frames(
+    entry: community_ui.Entry, read_asset: Callable[[ui_catalog_media.Media], bytes],
+) -> list[tuple[str, bytes]]:
     preview = entry.preview
     if preview is None:
         return []
@@ -60,16 +63,17 @@ def _load_frames(entry: community_ui.Entry) -> list[tuple[str, bytes]]:
         files.insert(0, ("gif", preview.gif))
     if preview.poster:
         files.insert(0, ("video", preview.poster))
-    return [(kind, community_ui.media(entry.name, image)) for kind, image in files]
+    return [(kind, read_asset(image)) for kind, image in files]
 
 
 class _Picture(QLabel):
     clicked = pyqtSignal()
 
-    def __init__(self, *, backdrop: bool = False):
+    def __init__(self, *, backdrop: bool = False, foreground: bool = True):
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self._backdrop = backdrop
+        self._foreground = foreground
         self._original = QPixmap()
         self._blurred = QPixmap()
 
@@ -91,17 +95,59 @@ class _Picture(QLabel):
                 (self.height() - background.height()) // 2, background,
             )
             painter.fillRect(self.rect(), QColor(15, 16, 20, 140))
-        image = self._original.scaled(self.size(), ASPECT, SMOOTH)
-        painter.drawPixmap(
-            (self.width() - image.width()) // 2,
-            (self.height() - image.height()) // 2, image,
-        )
+        if self._foreground:
+            image = self._original.scaled(self.size(), ASPECT, SMOOTH)
+            painter.drawPixmap(
+                (self.width() - image.width()) // 2,
+                (self.height() - image.height()) // 2, image,
+            )
         painter.end()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mouseReleaseEvent(event)
+
+
+class _VideoPage(_Picture):
+    """Плеер рисует кадр без полей, а свободное место заполняет размытая копия."""
+
+    def __init__(self):
+        super().__init__(backdrop=True, foreground=False)
+        self.output = QVideoWidget(self)
+        self._backdrop_timer = QElapsedTimer()
+        sink = self.output.videoSink()
+        sink.videoSizeChanged.connect(self._fit_video)
+        sink.videoFrameChanged.connect(self._refresh_backdrop)
+        self.output.hide()
+
+    def _refresh_backdrop(self, frame) -> None:
+        if not self.isVisible() or not frame.isValid():
+            return
+        if self._backdrop_timer.isValid() and self._backdrop_timer.elapsed() < 250:
+            return
+        self._backdrop_timer.start()
+        image = frame.toImage().scaled(16, 16, ASPECT, SMOOTH)
+        if not image.isNull():
+            self.present(QPixmap.fromImage(image))
+
+
+    def _fit_video(self) -> None:
+        size = self.output.videoSink().videoSize()
+        if size.isEmpty():
+            self._backdrop_timer.invalidate()
+            self.output.hide()
+            return
+        size.scale(self.size(), ASPECT)
+        self.output.setGeometry(
+            (self.width() - size.width()) // 2,
+            (self.height() - size.height()) // 2, size.width(), size.height(),
+        )
+        self.output.show()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_video()
 
 
 class ShellGallery(QWidget):
@@ -112,6 +158,7 @@ class ShellGallery(QWidget):
     def __init__(self):
         super().__init__()
         self._entry: community_ui.Entry | None = None
+        self._local_reader: Callable[[ui_catalog_media.Media], bytes] | None = None
         self._pending: Future | None = None
         self._frames: list[tuple[str, bytes, QPixmap]] = []
         self._index = 0
@@ -131,13 +178,11 @@ class ShellGallery(QWidget):
         self._picture.clicked.connect(self._zoom)
         self._message = QLabel(alignment=ALIGN_CENTER, wordWrap=True)
         self._message.setObjectName("Muted")
-        self._video = QVideoWidget()
-        self._video.setMinimumSize(0, 0)
-        self._video.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self._video = _VideoPage()
         self._player = QMediaPlayer(self)
         self._audio = QAudioOutput(self)
         self._player.setAudioOutput(self._audio)
-        self._player.setVideoOutput(self._video)
+        self._player.setVideoOutput(self._video.output)
         self._player.errorOccurred.connect(self._video_error)
         self._player.mediaStatusChanged.connect(self._video_status)
         self._source = QBuffer(self)
@@ -215,10 +260,14 @@ class ShellGallery(QWidget):
         else:
             done(result)
 
-    def set_entry(self, entry: community_ui.Entry | None) -> None:
-        if entry == self._entry:
+    def set_entry(
+        self, entry: community_ui.Entry | None, *,
+        local_reader: Callable[[ui_catalog_media.Media], bytes] | None = None,
+    ) -> None:
+        if entry == self._entry and local_reader == self._local_reader:
             return
         self._entry = entry
+        self._local_reader = local_reader
         self._cancel_download()
         self._stop()
         self._frames = []
@@ -228,7 +277,8 @@ class ShellGallery(QWidget):
             self._placeholder("У этой оболочки пока нет материалов для просмотра.")
             return
         self._placeholder("Загружаю материалы…")
-        self._submit(partial(_load_frames, entry), self._show_frames)
+        read_asset = local_reader or partial(community_ui.media, entry.name)
+        self._submit(partial(_load_frames, entry, read_asset), self._show_frames)
 
     def _cancel_download(self) -> None:
         if self._pending is not None:
@@ -322,8 +372,8 @@ class ShellGallery(QWidget):
         kind, data, _image = self._frames[self._index]
         if kind == "video" and (video := self._entry.preview.video):
             self._placeholder("Загружаю видео…")
-            self._submit(partial(community_ui.media, self._entry.name, video),
-                         partial(self._play_video, video.file))
+            read_asset = self._local_reader or partial(community_ui.media, self._entry.name)
+            self._submit(partial(read_asset, video), partial(self._play_video, video.file))
         elif kind == "gif":
             self._movie_source.setData(data)
             self._movie_source.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -337,6 +387,7 @@ class ShellGallery(QWidget):
     def _play_video(self, file: str, data: bytes) -> None:
         self._source.setData(data)
         self._source.open(QIODevice.OpenModeFlag.ReadOnly)
+        self._video.present(self._frames[self._index][2])
         self._pages.setCurrentWidget(self._video)
         self._player.setSourceDevice(self._source, QUrl(file))
         self._player.play()

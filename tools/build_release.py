@@ -42,6 +42,7 @@ for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
 
 from app import __version__  # noqa: E402
+from app.core.standard_shell_preview import FILES as STANDARD_PREVIEW_FILES  # noqa: E402
 
 NAME = "ZapretXmel"
 # В именах файлов релиза — система: программу собирались переносить и на другие.
@@ -227,6 +228,8 @@ def build(
         # Картинки нужны в собранном виде: logo для значка и трея,
         # banner для шапки, chevron для выпадающих списков.
         f"--add-data={ROOT / 'assets'}{';'}assets",
+        *(f"--add-data={ROOT / 'media' / file};assets/standard-shell"
+          for file in STANDARD_PREVIEW_FILES),
         # Список изменений показывается в окне «что нового» после
         # обновления; кладём к картинкам — это единственная папка с
         # данными, которую забирает сборка.
@@ -244,6 +247,7 @@ def build(
         # импортом внутри функций (экраны, профили, место установки), и по
         # одному анализу вызовов PyInstaller их не видит.
         "--collect-submodules=app",
+        "--collect-submodules=dns.rdtypes",
         # Выполняется до импорта Qt: ловит чужие пути во временную папку,
         # доставшиеся от программы, которая нас запустила.
         f"--runtime-hook={ROOT / 'tools' / 'runtime_hook_clean_env.py'}",
