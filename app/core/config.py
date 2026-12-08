@@ -44,6 +44,8 @@ class Settings:
     # То же для прокси Telegram: он живёт дочерним процессом и сам по
     # себе с Windows не стартует.
     start_proxy_on_launch: bool = False
+    # Согласие на ручное включение AI DNS из «Обзора».
+    ai_dns_confirmed: bool = False
     autostart_with_windows: bool = False
     start_minimized: bool = False
     # Пусто — стандартное окно, github:<id> — пользовательская оболочка.

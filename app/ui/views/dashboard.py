@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -311,10 +313,19 @@ class DashboardView(QWidget):
             return
         self._ai_dns.button.set_busy(True)
         enabled = not hosts.ai_enabled()
-        if enabled and not dialogs.confirm_ai_dns(self):
-            self._reload_ai_dns()
-            self._ai_dns.button.set_busy(False)
-            return
+        settings = self.controller.settings
+        if enabled and settings.ai_dns_confirmed is not True:
+            if not dialogs.confirm_ai_dns(self):
+                self._reload_ai_dns()
+                self._ai_dns.button.set_busy(False)
+                return
+            settings.ai_dns_confirmed = True
+            try:
+                settings.save()
+            except OSError:
+                logging.getLogger(__name__).warning(
+                    "Не удалось сохранить подтверждение AI DNS", exc_info=True,
+                )
         self._show_ai_dns_status("")
         self._ai_dns.apply(
             active=not enabled, enabled=True,

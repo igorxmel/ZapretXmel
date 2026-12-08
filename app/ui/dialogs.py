@@ -215,7 +215,7 @@ def confirm_ai_dns(parent, *, on_top: bool = False, appearance: dict | None = No
     return confirm(
         parent, "Включить AI DNS?",
         "Добавить в системный hosts проверенные адреса для сервисов ИИ.",
-        "Соединения с этими доменами пойдут через серверы GeoHideDNS. "
+        "Для этих доменов программа использует адреса из нескольких источников. "
         "Настройку можно отключить в том же разделе.",
         action="Проверить и включить", on_top=on_top, appearance=appearance,
     )
