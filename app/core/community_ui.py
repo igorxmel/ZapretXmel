@@ -1,4 +1,4 @@
-"""Читает одобренный снимок каталога оболочек из GitHub."""
+"""Читает опубликованный каталог оболочек из ветки community-ui."""
 
 from __future__ import annotations
 
@@ -10,10 +10,8 @@ import requests
 
 from app.core import ui_catalog_media, ui_packages
 
-# Меняется при ревью каталога. Ветка сообщества может двигаться независимо.
-REVISION = "8415ec9b1a173b35def7074c2cf00e9faff84b71"
-CATALOG_SHA256 = "a727e948ca4e96561378622e142ee3dfabadebd4ea7ccb16d82cdf5ff654dcf3"
-ROOT = f"https://raw.githubusercontent.com/igorxmel/ZapretXmel/{REVISION}"
+# Доверяем каталогу из ветки публикации. Пакеты и медиа сверяем по SHA-256.
+ROOT = "https://raw.githubusercontent.com/igorxmel/ZapretXmel/refs/heads/community-ui"
 
 
 def _download(path: str, limit: int) -> bytes:
@@ -34,9 +32,7 @@ def _download(path: str, limit: int) -> bytes:
 
 
 def _catalog_data() -> bytes:
-    data = _download("catalog.json", 64 * 1024)
-    ui_packages.verify(data, CATALOG_SHA256, "catalog.json")
-    return data
+    return _download("catalog.json", 64 * 1024)
 
 
 def catalog() -> dict[str, str]:

@@ -34,7 +34,6 @@ def test_catalog_media_is_separate_from_package(monkeypatch):
         return raw if path == "catalog.json" else b"example"
 
     monkeypatch.setattr(community_ui, "_download", download)
-    monkeypatch.setattr(community_ui, "CATALOG_SHA256", hashlib.sha256(raw).hexdigest())
     glass, legacy = community_ui.catalog_entries()
     assert glass.title == "Glass" and glass.preview.author == "Alice"
     assert glass.preview.package_bytes == 12345

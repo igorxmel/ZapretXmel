@@ -55,10 +55,13 @@ def test_community_catalog_filters_demo(monkeypatch):
     entries = {"console": "a" * 64, "paper": "b" * 64}
     raw = json.dumps({"schema": 1, "packages": entries}).encode()
     monkeypatch.setattr(community_ui, "_download", lambda path, limit: raw)
-    monkeypatch.setattr(community_ui, "CATALOG_SHA256", hashlib.sha256(raw).hexdigest())
     assert community_ui.catalog() == {"paper": "b" * 64}
     with pytest.raises(PackageError, match="отсутствует в каталоге"):
         community_ui.load("console")
+
+    entries["new-shell"] = "c" * 64
+    raw = json.dumps({"schema": 1, "packages": entries}).encode()
+    assert community_ui.catalog() == {"paper": "b" * 64, "new-shell": "c" * 64}
 
 
 def test_unlisted_package_is_rejected():
