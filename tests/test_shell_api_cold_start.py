@@ -16,7 +16,7 @@ from app import __version__
 from app.core import autostart, hosts, paths, shortcut, updates
 from app.core.config import Settings
 from app.core.probe import dpi
-from app.ui import dialogs, shell_api
+from app.ui import dialogs, motion, shell_api
 from app.ui.shell import MainWindow
 from app.ui.views import autopick as autopick_view_mod
 from app.ui.views import diagnostics as diagnostics_view_mod
@@ -623,6 +623,7 @@ def test_dashboard_remembers_ai_dns_consent_across_toggles(cold_shell, monkeypat
     view = cold_shell.window.views["dashboard"]
     calls = []
     answers = iter((False, True))
+    monkeypatch.setattr(motion, "duration", lambda _ms: 0)
     monkeypatch.setattr(cold_shell.window.controller, "require_core_admin", lambda: True)
     monkeypatch.setattr(hosts, "ai_enabled", lambda: bool(calls and calls[-1]))
     monkeypatch.setattr(hosts, "status", lambda: SimpleNamespace(readable=True))
@@ -640,9 +641,10 @@ def test_dashboard_remembers_ai_dns_consent_across_toggles(cold_shell, monkeypat
     for enabled in (True, False, True):
         view._toggle_ai_dns()
         deadline = time.monotonic() + 3
-        while not view._ai_dns.button.isEnabled() and time.monotonic() < deadline:
+        while view._ai_dns_task is not None and time.monotonic() < deadline:
             cold_shell.app.processEvents()
             time.sleep(0.005)
         assert view._ai_dns_task is None and calls[-1] == enabled
+        assert view._ai_dns.button.isEnabled()
         assert Settings.load().ai_dns_confirmed
     assert calls == [True, False, True]
