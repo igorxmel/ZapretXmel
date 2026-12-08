@@ -45,7 +45,9 @@ _APP_VERSION_RE = re.compile(
 
 
 def _app_version(value: object, field: str) -> tuple[int, int, int, bool, int]:
-    match = _APP_VERSION_RE.fullmatch(value) if isinstance(value, str) and len(value) <= 40 else None
+    match = (
+        _APP_VERSION_RE.fullmatch(value) if isinstance(value, str) and len(value) <= 40 else None
+    )
     if match is None:
         raise PackageError(f"В appCompatibility.{field} укажите версию ZapretXmel.")
     major, minor, patch, rc = match.groups()

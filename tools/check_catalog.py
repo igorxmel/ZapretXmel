@@ -24,13 +24,22 @@ def main() -> int:
             expected = {url[1:] for url in routes if url != "/"} | {"manifest.json"}
             if (preview := previews.get(name)) is not None:
                 expected.add("preview")
-                manifest = parse_json(read_file(directory, "manifest.json", 64 * 1024))
+                manifest_data = read_file(directory, "manifest.json", 64 * 1024)
+                manifest = parse_json(manifest_data)
+                package_bytes = len(manifest_data) + sum(
+                    len(data) for route, (_mime, data) in routes.items() if route != "/"
+                )
+                if preview.package_bytes not in (None, package_bytes):
+                    raise PackageError(f"{name}: packageBytes должен быть равен {package_bytes}.")
+                print(f"{name}: packageBytes = {package_bytes}")
                 if preview.minimum != manifest.get("appCompatibility", {}).get("minimum"):
                     raise PackageError(f"{name}: minimum должен совпадать с манифестом.")
                 media_dir = directory / "preview"
                 if not media_dir.is_dir() or media_dir.resolve().parent != directory.resolve():
                     raise PackageError(f"{name}: неверная папка предпросмотра.")
-                assets = [*preview.screenshots, preview.icon, preview.gif, preview.video, preview.poster]
+                assets = [
+                    *preview.screenshots, preview.icon, preview.gif, preview.video, preview.poster,
+                ]
                 referenced = {asset.file for asset in assets if asset}
                 if {item.name for item in media_dir.iterdir()} != referenced:
                     raise PackageError(f"{name}: набор файлов preview не совпадает с каталогом.")
