@@ -585,6 +585,7 @@ class MainWindow(FramelessWindow):
         self._sidebar.set_mark_height(button.height())
         target = float(button.y())
         current = self._sidebar.get_mark_y()
+        self._nav_slide.stop()
 
         if not self._nav_ready:
             self._nav_ready = True
@@ -594,7 +595,6 @@ class MainWindow(FramelessWindow):
         if current == target:
             return
 
-        self._nav_slide.stop()
         self._nav_slide.setDuration(motion.duration(NAV_SLIDE_MS))
         self._nav_slide.setStartValue(current)
         self._nav_slide.setEndValue(target)
@@ -1142,9 +1142,7 @@ class MainWindow(FramelessWindow):
         """
         super().showEvent(event)
         self._nav_ready = False
-        self._current_section = "dashboard"
-        if button := self._nav_buttons.get(self._current_section):
-            QTimer.singleShot(0, lambda: self._move_nav_mark(button))
+        QTimer.singleShot(0, self._place_nav_mark)
 
     def _restore_window(self) -> None:
         if getattr(self, "_web_ui_active", False):
