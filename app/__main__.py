@@ -319,6 +319,10 @@ def main() -> int:
          if arg == "--preview-shell" or arg.startswith("--preview-shell=")),
         None,
     )
+    if "--preview-fixtures" in sys.argv[1:]:
+        from app.ui.shell_fixture import run_fixture_preview
+
+        return run_fixture_preview(sys.argv, preview)
     checking = smoke.requested()
     uninstalling = UNINSTALL_FLAG in sys.argv
     skip_elevation = not uninstalling and (
