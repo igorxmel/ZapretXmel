@@ -175,7 +175,8 @@ class FaqItem(QFrame):
         self.answer = AnswerText(answer)
         holder = QWidget()
         inner = QVBoxLayout(holder)
-        inner.setContentsMargins(SPACE["lg"], 0, SPACE["lg"], SPACE["lg"])
+        inner.setContentsMargins(SPACE["lg"], SPACE["sm"], SPACE["lg"], SPACE["lg"])
+        holder.setObjectName("HelpAnswerBox")
         inner.addWidget(self.answer)
         self._holder = holder
         holder.hide()
