@@ -14,6 +14,10 @@
       "packageBytes": 361439,
       "minimum": "1.1.2",
       "accent": "#4E9A7E",
+      "icon": {
+        "file": "icon.png",
+        "sha256": "3ba2a0dbb8725ac3b2674fd977c464427fea5d2d20d1531d0cb8882874c792c3"
+      },
       "screenshots": [
         {
           "file": "overview.png",
@@ -44,6 +48,10 @@
       "packageBytes": 363080,
       "minimum": "1.1.2",
       "accent": "#E03A2E",
+      "icon": {
+        "file": "icon.png",
+        "sha256": "20bb644fd218ee1e7c5edd65823d5553bea0176fe4b3b5a883014e26e6567082"
+      },
       "screenshots": [
         {
           "file": "overview.png",
@@ -74,6 +82,10 @@
       "packageBytes": 408344,
       "minimum": "1.1.2",
       "accent": "#5AD7BE",
+      "icon": {
+        "file": "icon.png",
+        "sha256": "3ffa87576042c246a78bd7ea5edc0f3ea5fa67c8657fd35a9653d6060d9a899c"
+      },
       "screenshots": [
         {
           "file": "overview.png",
