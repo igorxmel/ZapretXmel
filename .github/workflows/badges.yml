@@ -46,8 +46,9 @@ jobs:
           # приходит «Unable to select next GitHub token from pool».
           version=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" -q .tag_name)
           stars=$(gh api "repos/${GITHUB_REPOSITORY}" -q .stargazers_count)
-          downloads=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
-            -q '[.[].assets[].download_count] | add // 0')
+          set -o pipefail
+          downloads=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate |
+            jq -s '[.[][] | .assets[].download_count] | add // 0')
 
           echo "версия=$version звёзды=$stars скачивания=$downloads"
           {
